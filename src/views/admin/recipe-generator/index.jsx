@@ -7,7 +7,7 @@
  * - Meal Style toggle: "Single Dish" vs "Vietnamese Multi-Dish Meal (Mâm Cơm)"
  * - "Use All Pantry Items" button in Step 1
  * - Vietnamese meal generates 3-5 complementary dishes
- * - Calls real Gemini AI via backend API
+ * - Calls OpenAI via backend API
  * ============================================================================
  */
 
@@ -25,7 +25,6 @@ import {
 } from "i18n/translations";
 import { generateRecipe as generateRecipeAPI } from "services/recipeService";
 import { generateVietnameseMeal as generateVietnameseMealAPI } from "services/aiService";
-import { mockRecipeResult } from "./variables/mockData";
 import {
   MdOutlineAutoAwesome,
   MdOutlineChevronLeft,
@@ -420,6 +419,7 @@ const RecipeGenerator = () => {
   const { t, language } = useTranslation();
   const [step, setStep] = useState(1);
   const [isLoading, setIsLoading] = useState(false);
+  const [generationError, setGenerationError] = useState("");
   const [recipe, setRecipe] = useState(null);
   const [vietnameseMeal, setVietnameseMeal] = useState(null);
   const [customIngInput, setCustomIngInput] = useState("");
@@ -460,6 +460,7 @@ const RecipeGenerator = () => {
 
   const handleGenerate = async () => {
     setIsLoading(true);
+    setGenerationError("");
     setRecipe(null);
     setVietnameseMeal(null);
     try {
@@ -470,21 +471,8 @@ const RecipeGenerator = () => {
         const res = await generateRecipeAPI({ ingredients: wizard.ingredients, mealType: wizard.mealType, utensils: wizard.utensils, time: wizard.time, skill: wizard.skill, chefMode: wizard.chefMode, style: "single_dish", language });
         setRecipe(res.data);
       }
-    } catch {
-      if (wizard.mealStyle === "vietnamese_meal") {
-        setVietnameseMeal({
-          mealName: "Vietnamese Family Dinner (Bữa tối gia đình)",
-          description: "A balanced Vietnamese family meal",
-          dishes: [
-            { name: "Morning Glory Soup (Canh rau muống)", calories: 85, protein: 3, carbs: 8, fat: 2, prepTime: "5 min", cookTime: "10 min", servings: 2, difficulty: "Easy", ingredients: [{ amount: "300", unit: "g", name: "morning glory" }], steps: ["Boil water", "Add morning glory", "Season with fish sauce"], tags: ["Vietnamese", "Soup"] },
-            { name: "Braised Pork Belly (Thịt kho tàu)", calories: 380, protein: 22, carbs: 8, fat: 30, prepTime: "15 min", cookTime: "45 min", servings: 2, difficulty: "Medium", ingredients: [{ amount: "500", unit: "g", name: "pork belly" }], steps: ["Caramelize sugar", "Brown pork", "Add coconut juice", "Simmer"], tags: ["Vietnamese", "Pork"] },
-            { name: "Stir-fried Tofu (Đậu phụ sốt cà)", calories: 180, protein: 12, carbs: 10, fat: 10, prepTime: "10 min", cookTime: "15 min", servings: 2, difficulty: "Easy", ingredients: [{ amount: "2", unit: "blocks", name: "firm tofu" }], steps: ["Fry tofu", "Make sauce", "Combine"], tags: ["Vietnamese", "Vegetarian"] },
-          ],
-          totalNutrition: { calories: 645, protein: 37, carbs: 26, fat: 42 },
-        });
-      } else {
-        setRecipe(mockRecipeResult);
-      }
+    } catch (error) {
+      setGenerationError(error.error || error.message || "Recipe generation failed.");
     } finally {
       setIsLoading(false);
     }
@@ -502,6 +490,12 @@ const RecipeGenerator = () => {
 
   return (
     <div>
+      {(generationError || recipe?.nutritionDisclaimer || vietnameseMeal?.nutritionDisclaimer) && (
+        <p role="status" className="mb-3 text-sm">{generationError || recipe?.nutritionDisclaimer || vietnameseMeal?.nutritionDisclaimer}</p>
+      )}
+      {(recipe?.warnings || vietnameseMeal?.warnings)?.map((warning) => (
+        <p key={warning} role="alert" className="mb-2 text-sm text-amber-700">{warning}</p>
+      ))}
       {/* Progress Bar */}
       <div className="mt-3 mb-6">
         <div className="mb-3 flex items-center justify-between">

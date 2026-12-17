@@ -26,7 +26,6 @@ import {
   MdOutlineLocalFireDepartment,
   MdOutlineSearch,
   MdOutlineAutoAwesome,
-  MdOutlinePlayArrow,
   MdOutlineRemoveCircle,
 } from "react-icons/md";
 

@@ -22,7 +22,7 @@
  * ============================================================================
  */
 
-import React, { useState, useRef, useMemo } from "react";
+import React, { useState, useRef, useMemo, useEffect } from "react";
 import Card from "components/card";
 import LineChart from "components/charts/LineChart";
 import BarChart from "components/charts/BarChart";
@@ -33,7 +33,8 @@ import {
   translateMealType,
   translateDay,
 } from "i18n/translations";
-import { analyzeFood } from "services/aiService";
+import { analyzeHybridFood, analyzeCloudFood, dishEntry } from "services/hybridFood.service";
+import { Link } from "react-router-dom";
 import {
   MdOutlineLocalFireDepartment,
   MdOutlineCameraAlt,
@@ -88,6 +89,15 @@ const NutritionTracking = () => {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [loggedPlannedMeals, setLoggedPlannedMeals] = useState(new Set());
   const photoInputRef = useRef(null);
+  const cameraInputRef = useRef(null);
+  const [scanFile, setScanFile] = useState(null);
+  const [scan, setScan] = useState(null);
+  const [scanError, setScanError] = useState("");
+  const [diaryError, setDiaryError] = useState("");
+  const diarySyncError = useAppStore((state) => state.diarySyncError);
+  useEffect(() => () => {
+    if (photoPreview) URL.revokeObjectURL(photoPreview);
+  }, [photoPreview]);
 
   // ─── Read from global Zustand store ──────────────────────────────────────
   // BUG FIX: Only subscribe to RAW state (primitives/collections), NOT
@@ -318,9 +328,15 @@ const NutritionTracking = () => {
     if (!form.quantity || isNaN(form.quantity) || Number(form.quantity) <= 0)
       errs.quantity =
         language === "vi" ? "Nhập số lượng hợp lệ" : "Enter a valid quantity";
-    if (!form.calories || isNaN(form.calories) || Number(form.calories) < 0)
+    if (!form.calories || !Number.isFinite(Number(form.calories)) || Number(form.calories) < 0 || Number(form.calories) > 10000)
       errs.calories =
         language === "vi" ? "Nhập số calo hợp lệ" : "Enter valid calories";
+    for (const macro of ["protein", "carbs", "fat"]) {
+      const amount = Number(form[macro]);
+      if (!Number.isFinite(amount) || amount < 0 || amount > 10000) {
+        errs.calories = language === "vi" ? "Nhập giá trị dinh dưỡng hợp lệ" : "Enter valid nutrition values";
+      }
+    }
     return errs;
   };
 
@@ -343,14 +359,25 @@ const NutritionTracking = () => {
       fat: Number(form.fat) || 0,
       fromPhoto: !!photoPreview,
     };
-    addCalorieEntry(newEntry);
-    setPhotoPreview(null);
+    try {
+      addCalorieEntry(newEntry);
+      setDiaryError("");
+    } catch {
+      setDiaryError("Could not save this entry on this device.");
+      return;
+    }
+    clearScan();
     setForm(EMPTY_FORM);
     setErrors({});
   };
 
   const handleDeleteEntry = (id) => {
-    removeCalorieEntry(id);
+    try {
+      removeCalorieEntry(id);
+      setDiaryError("");
+    } catch {
+      setDiaryError("Could not remove the entry from this device.");
+    }
   };
 
   /**
@@ -358,109 +385,91 @@ const NutritionTracking = () => {
    * One-click action that logs the meal's predefined nutritional data.
    */
   const handleLogPlannedMeal = (meal) => {
-    const mealKey = `${meal.dayKey}-${meal.mealType}`;
-    logPlannedMeal(meal);
-    setLoggedPlannedMeals((prev) => new Set([...prev, mealKey]));
-  };
-
-  // Phase 9: Real AI food recognition via Gemini + auto-log to meal planner
-  const [detectedDishes, setDetectedDishes] = useState([]);
-  const [showDetectedModal, setShowDetectedModal] = useState(false);
-  const addDishToMeal = useAppStore((s) => s.addDishToMeal);
-  const assignMeal = useAppStore((s) => s.assignMeal);
-
-  const handlePhotoUpload = async (file) => {
-    if (!file || !file.type.startsWith("image/")) return;
-
-    // Show preview
-    const reader = new FileReader();
-    reader.onload = (ev) => setPhotoPreview(ev.target.result);
-    reader.readAsDataURL(file);
-
-    setIsAnalyzing(true);
     try {
-      // Call real Gemini AI via backend
-      const result = await analyzeFood(file);
-      const data = result.data;
-      setIsAnalyzing(false);
-
-      if (data.dishes && data.dishes.length > 0) {
-        // Multi-dish detection (Vietnamese mâm cơm support)
-        if (data.dishes.length > 1) {
-          setDetectedDishes(data.dishes);
-          setShowDetectedModal(true);
-        } else {
-          // Single dish — auto-fill form
-          const dish = data.dishes[0];
-          setForm({
-            mealType: dish.mealType || data.mealTypeSuggestion || "Lunch",
-            foodName: dish.name || "Unknown Food",
-            quantity: "1",
-            unit: dish.servingSize || "serving",
-            calories: String(dish.calories || 0),
-            protein: String(dish.protein || 0),
-            carbs: String(dish.carbs || 0),
-            fat: String(dish.fat || 0),
-          });
-        }
-      }
-    } catch (err) {
-      console.warn("[NutritionTracking] AI analysis failed, using fallback:", err);
-      setIsAnalyzing(false);
-      // Fallback to mock data
-      setForm({
-        mealType: "Lunch",
-        foodName: "Grilled Chicken",
-        quantity: "1",
-        unit: "serving",
-        calories: "320",
-        protein: "42",
-        carbs: "0",
-        fat: "14",
-      });
+      logPlannedMeal(meal);
+      setLoggedPlannedMeals((prev) => new Set([...prev, `${meal.dayKey}-${meal.mealType}`]));
+      setDiaryError("");
+    } catch {
+      setDiaryError("Could not save the planned meal on this device.");
     }
   };
 
-  /**
-   * Phase 9: Auto-log all detected dishes from food recognition.
-   * Logs each dish as a calorie entry AND auto-creates meal slot dishes.
-   */
-  const handleLogDetectedDishes = () => {
-    const today = new Date().toISOString().split("T")[0];
-    const mealType = detectedDishes[0]?.mealType || "Lunch";
-    const days = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const dayKey = days[new Date().getDay()];
-    const slotKey = `${dayKey}-${mealType}`;
+  const [detectedDishes, setDetectedDishes] = useState([]);
+  const [showDetectedModal, setShowDetectedModal] = useState(false);
+  const assignMeal = useAppStore((s) => s.assignMeal);
 
-    // Log each dish as a calorie entry
-    detectedDishes.forEach((dish) => {
-      addCalorieEntry({
-        date: today,
-        mealType,
-        foodName: dish.name,
-        quantity: 1,
-        unit: dish.servingSize || "serving",
-        calories: dish.calories || 0,
-        protein: dish.protein || 0,
-        carbs: dish.carbs || 0,
-        fat: dish.fat || 0,
-        fromPhoto: true,
-      });
-    });
-
-    // Auto-log to meal planner (multi-dish)
-    const mealDishes = detectedDishes.map((dish) => ({
-      customName: dish.name,
-      calories: dish.calories || 0,
-      protein: dish.protein || 0,
-      carbs: dish.carbs || 0,
-      fat: dish.fat || 0,
-    }));
-    assignMeal(slotKey, mealDishes);
-
-    setShowDetectedModal(false);
-    setDetectedDishes([]);
+  const clearScan = () => {
     setPhotoPreview(null);
+    setScanFile(null);
+    setScan(null);
+    setScanError("");
+    setShowDetectedModal(false);
+  };
+
+  const showResult = (result, final = true) => {
+    setScan(result);
+    const dishes = result?.dishes || [];
+    setDetectedDishes(dishes);
+    if (final) setShowDetectedModal(dishes.length > 1);
+    if (dishes.length === 1) {
+      const entry = dishEntry(dishes[0], selectedDate);
+      delete entry.date;
+      delete entry.fromPhoto;
+      setForm(Object.fromEntries(Object.entries(entry).map(([key, value]) => [key, String(value)])));
+    }
+    if (final) setScanError(result?.cloudError || (dishes.length ? "" : "No food identified. You can log the meal manually."));
+  };
+
+  const runScan = async (file, cloud = false) => {
+    if (!file || isAnalyzing) return;
+    setIsAnalyzing(true);
+    setScanError("");
+    try {
+      const result = cloud ? await analyzeCloudFood(file, "vietnamese-meal") :
+        await analyzeHybridFood(file, (edge) => showResult(edge, false));
+      if (!result?.dishes?.length && cloud) {
+        setScanError("Cloud analysis found no dishes. You can review the previous result.");
+      } else showResult(result);
+    } catch (error) {
+      setScanError(error.error || error.message || "Photo analysis failed.");
+    } finally {
+      setIsAnalyzing(false);
+    }
+  };
+
+  const handlePhotoUpload = (file) => {
+    if (!file?.type.startsWith("image/") || isAnalyzing) return;
+    setForm(EMPTY_FORM);
+    setScan(null);
+    setScanFile(file);
+    setPhotoPreview(URL.createObjectURL(file));
+    void runScan(file);
+  };
+
+  const handleLogDetectedDishes = () => {
+    const day = new Date(`${selectedDate}T12:00:00`);
+    const dayKey = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][day.getDay()];
+    const grouped = {};
+    for (const dish of detectedDishes) {
+      const entry = dishEntry(dish, selectedDate);
+      try {
+        addCalorieEntry(entry);
+      } catch {
+        setDiaryError("Could not save all dishes on this device.");
+        clearScan();
+        return;
+      }
+      (grouped[entry.mealType] ??= []).push({
+        customName: entry.foodName, calories: entry.calories,
+        protein: entry.protein, carbs: entry.carbs, fat: entry.fat,
+      });
+    }
+    for (const [mealType, dishes] of Object.entries(grouped)) {
+      const key = `${dayKey}-${mealType}`;
+      assignMeal(key, [...(weeklyPlan[key]?.dishes || []), ...dishes]);
+    }
+    setForm(EMPTY_FORM);
+    clearScan();
   };
 
   const mealTypeColor = {
@@ -668,51 +677,67 @@ const NutritionTracking = () => {
                     </div>
                   )}
                   {!isAnalyzing && (
-                    <>
-                      <div className="absolute top-2 right-2">
-                        <button
-                          onClick={() => setPhotoPreview(null)}
-                          className="flex h-7 w-7 items-center justify-center rounded-full bg-black/50 text-white hover:bg-black/70"
-                        >
-                          <MdClose className="h-4 w-4" />
-                        </button>
-                      </div>
-                      <div className="absolute bottom-2 left-2 rounded-xl bg-green-500 px-3 py-1 text-xs font-semibold text-white">
-                        {language === "vi"
-                          ? "✓ Phân tích hoàn tất — kiểm tra và thêm bên dưới"
-                          : "✓ Analysis complete — review & add below"}
-                      </div>
-                    </>
+                    <button onClick={clearScan} aria-label="Remove photo"
+                      className="absolute right-2 top-2 rounded-full bg-black/50 p-2 text-white">
+                      <MdClose />
+                    </button>
                   )}
                 </div>
               ) : null}
 
-              <div className="flex gap-3">
-                <button
-                  onClick={() => photoInputRef.current?.click()}
-                  className="flex flex-1 items-center justify-center gap-2 rounded-xl bg-brand-500 py-2.5 text-sm font-semibold text-white transition hover:bg-brand-600"
-                >
-                  <MdOutlineCloudUpload className="h-5 w-5" />
+              {scan && (
+                <div role="status" className="mb-3 text-sm text-navy-700 dark:text-white">
+                  <span className="rounded-full bg-brand-50 px-3 py-1 font-semibold text-brand-700">
+                    {scan.source === "edge-onnx" ? `Edge AI • Offline • ${Math.round(scan.confidence * 100)}%` : "Cloud AI"}
+                  </span>
+                  {scan.dishes?.length > 0 && (
+                    <ul className="mt-2">
+                      {scan.dishes.map((dish, index) => (
+                        <li key={index}>{dish.name} · {dish.calories} kcal · {dish.servingSize}</li>
+                      ))}
+                    </ul>
+                  )}
+                  {(scan.nutritionDisclaimer || scan.dishes?.length > 0) && (
+                    <p>{scan.nutritionDisclaimer || (scan.preliminary ? "Preliminary estimate for a typical serving." : "Portions and nutrition are estimates.")}</p>
+                  )}
+                  {scan.warnings?.map((warning) => <p key={warning} className="text-amber-700">{warning}</p>)}
+                </div>
+              )}
+              {scanError && <p role="alert" className="mb-3 text-sm text-red-600">{scanError}</p>}
+              <div className="flex flex-wrap gap-3">
+                <button disabled={isAnalyzing} onClick={() => photoInputRef.current?.click()}
+                  className="flex items-center gap-2 rounded-xl bg-brand-500 px-3 py-2 text-sm font-semibold text-white disabled:opacity-50">
+                  <MdOutlineCloudUpload />
                   {language === "vi" ? "Tải ảnh lên" : "Upload Photo"}
                 </button>
-                <button
-                  disabled
-                  className="flex flex-1 cursor-not-allowed items-center justify-center gap-2 rounded-xl bg-gray-100 py-2.5 text-sm font-semibold text-gray-400 dark:bg-navy-700"
-                >
-                  <MdOutlineCameraAlt className="h-5 w-5" />
-                  {language === "vi" ? "Chụp ảnh" : "Take Photo"}{" "}
-                  <span className="ml-1 rounded-full bg-gray-200 px-2 py-0.5 text-[10px] text-gray-500 dark:bg-navy-600">
-                    {language === "vi" ? "Sắp có" : "Soon"}
-                  </span>
+                <button disabled={isAnalyzing} onClick={() => cameraInputRef.current?.click()}
+                  className="flex items-center gap-2 rounded-xl border border-brand-500 px-3 py-2 text-sm font-semibold text-brand-500 disabled:opacity-50">
+                  <MdOutlineCameraAlt />
+                  {language === "vi" ? "Chụp ảnh" : "Take Photo"}
                 </button>
+                {scanFile && (
+                  <button disabled={isAnalyzing} onClick={() => runScan(scanFile, true)}
+                    className="rounded-xl border border-brand-500 px-3 py-2 text-sm font-semibold text-brand-500 disabled:opacity-50">
+                    Analyze Vietnamese Meal (Cloud AI)
+                  </button>
+                )}
+                {detectedDishes.length > 1 && scan && !isAnalyzing && (
+                  <button onClick={() => setShowDetectedModal(true)} className="text-sm font-semibold text-brand-500">
+                    Review dishes
+                  </button>
+                )}
               </div>
-              <input
-                ref={photoInputRef}
-                type="file"
-                accept="image/*"
-                className="hidden"
-                onChange={(e) => handlePhotoUpload(e.target.files[0])}
-              />
+              <input ref={photoInputRef} type="file" accept="image/*" className="hidden"
+                onChange={(e) => { handlePhotoUpload(e.target.files[0]); e.target.value = ""; }} />
+              <input ref={cameraInputRef} type="file" accept="image/*" capture="environment" className="hidden"
+                onChange={(e) => { handlePhotoUpload(e.target.files[0]); e.target.value = ""; }} />
+              {(diaryError || diarySyncError) && <p role="alert" className="mt-3 text-sm text-red-600">{diaryError || diarySyncError}</p>}
+              {calorieEntries.some((entry) => entry.pending) && (
+                <p className="mt-3 text-sm text-gray-600">
+                  Diary entries are pending sync.{" "}
+                  {!localStorage.getItem("chefone_token") && <Link to="/auth/sign-in">Sign in to sync</Link>}
+                </p>
+              )}
             </Card>
 
             {/* Daily Progress */}
@@ -1293,8 +1318,8 @@ const NutritionTracking = () => {
                   </h2>
                   <p className="text-xs text-gray-500 dark:text-gray-400">
                     {language === "vi"
-                      ? `AI tìm thấy ${detectedDishes.length} món — Phong cách Mâm Cơm Việt`
-                      : `AI found ${detectedDishes.length} dishes — Vietnamese Mâm Cơm style`}
+                      ? `AI tìm thấy ${detectedDishes.length} món`
+                      : `AI found ${detectedDishes.length} dishes`}
                   </p>
                 </div>
               </div>
@@ -1308,6 +1333,9 @@ const NutritionTracking = () => {
 
             <div className="p-5">
               <div className="mb-4 space-y-2">
+                {scan?.warnings?.map((warning) => (
+                  <p key={warning} role="alert" className="text-sm text-amber-700">{warning}</p>
+                ))}
                 {detectedDishes.map((dish, idx) => (
                   <div
                     key={idx}

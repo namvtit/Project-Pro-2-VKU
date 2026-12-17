@@ -1,80 +1,56 @@
-// server/src/routes/ai.routes.js
-// AI-powered feature endpoints: food recognition, receipt scanning,
-// meal plan suggestion, Vietnamese meal generation.
 const router = require('express').Router();
+const Joi = require('joi');
+const fs = require('node:fs/promises');
+const { rateLimit } = require("express-rate-limit");
 const asyncHandler = require('../utils/asyncHandler');
 const { uploadCalories, uploadPantry } = require('../middleware/upload');
-const geminiService = require('../services/gemini.service');
+const { resolveProfile } = require('../middleware/auth');
+const { validate, mealType, ingredients, preferences, date } = require('../middleware/validate');
+const ai = require('../services/openai.service');
+const { mondayOf } = require('../utils/calendar');
 
-// Auth disabled for development
+router.use(rateLimit({ windowMs: 60_000, limit: 20 }));
+router.use(resolveProfile);
 
-// ─── Food Recognition (Vision) ──────────────────────────────────────────────
-// POST /api/v1/ai/analyze-food
-router.post('/analyze-food', uploadCalories.single('image'), asyncHandler(async (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ success: false, error: 'Image file is required' });
-  }
-
-  const fs = require('fs');
-  const imageBuffer = fs.readFileSync(req.file.path);
-  const result = await geminiService.analyzeFoodImage(imageBuffer, req.file.mimetype);
-
-  // Attach the uploaded image URL to the response
-  result.imageUrl = `/uploads/calories/${req.file.filename}`;
-
-  res.json({ success: true, data: result });
-}));
-
-// ─── Receipt / Grocery Scanner (Vision) ─────────────────────────────────────
-// POST /api/v1/ai/scan-receipt
-router.post('/scan-receipt', uploadPantry.single('image'), asyncHandler(async (req, res) => {
-  if (!req.file) {
-    return res.status(400).json({ success: false, error: 'Image file is required' });
-  }
-
-  const fs = require('fs');
-  const imageBuffer = fs.readFileSync(req.file.path);
-  const result = await geminiService.analyzeReceiptImage(imageBuffer, req.file.mimetype);
-
-  result.imageUrl = `/uploads/pantry/${req.file.filename}`;
-
-  res.json({ success: true, data: result });
-}));
-
-// ─── Vietnamese Multi-Dish Meal Generation (Text) ──────────────────────────
-// POST /api/v1/ai/generate-vietnamese-meal
-router.post('/generate-vietnamese-meal', asyncHandler(async (req, res) => {
-  const { ingredients, mealType, servings, preferences, language } = req.body;
-
-  if (!ingredients || ingredients.length === 0) {
-    return res.status(400).json({ success: false, error: 'At least one ingredient is required' });
-  }
-
-  const result = await geminiService.generateVietnameseMeal({
-    ingredients,
-    mealType: mealType || 'Dinner',
-    servings: servings || 2,
-    preferences: preferences || {},
-    language: language || 'vi',
+function analyze(method, folder) {
+  return asyncHandler(async (req, res) => {
+    if (!req.file) return res.status(400).json({ success: false, error: 'Image file is required' });
+    try {
+      const { value, error } = Joi.object({
+        mode: Joi.string().valid('vietnamese-meal'),
+      }).validate(req.body);
+      if (error) throw error;
+      const image = await fs.readFile(req.file.path);
+      const result = await method(image, req.file.mimetype, req.user, value.mode);
+      result.imageUrl = `/uploads/${folder}/${req.file.filename}`;
+      res.json({ success: true, data: result });
+    } catch (error) {
+      await fs.unlink(req.file.path).catch(() => {});
+      throw error;
+    }
   });
+}
 
-  res.json({ success: true, data: result });
+router.post('/analyze-food', uploadCalories.single('image'), analyze(ai.analyzeFoodImage, 'calories'));
+router.post('/scan-receipt', uploadPantry.single('image'), analyze(ai.analyzeReceiptImage, 'pantry'));
+
+router.post('/generate-vietnamese-meal', validate(Joi.object({
+  ingredients, mealType: mealType.empty(''), servings: Joi.number().integer().min(1).max(30),
+  preferences, language: Joi.string().valid('en', 'vi'),
+})), asyncHandler(async (req, res) => {
+  res.json({ success: true, data: await ai.generateVietnameseMeal(req.body, req.user) });
 }));
 
-// ─── Weekly Meal Plan AI Suggestion (Text) ─────────────────────────────────
-// POST /api/v1/ai/suggest-meal-plan
-router.post('/suggest-meal-plan', asyncHandler(async (req, res) => {
-  const { pantryItems, preferences, existingPlan, familySize, weekStart } = req.body;
-
-  const result = await geminiService.generateWeeklyMealPlan({
-    pantryItems: pantryItems || [],
-    preferences: preferences || {},
-    existingPlan: existingPlan || {},
-    familySize: familySize || req.user?.familySize || 2,
-    weekStart: weekStart || new Date().toISOString().split('T')[0],
-  });
-
-  res.json({ success: true, data: result });
+router.post('/suggest-meal-plan', validate(Joi.object({
+  pantryItems: Joi.array().items(Joi.object({ name: Joi.string().max(200).required() }).unknown(true)).max(250),
+  preferences, existingPlan: Joi.object().unknown(true),
+  familySize: Joi.number().integer().min(1).max(30), weekStart: date,
+})), asyncHandler(async (req, res) => {
+  const params = {
+    pantryItems: [], preferences: {}, existingPlan: {}, familySize: req.user?.familySize,
+    weekStart: mondayOf(new Date()).toISOString().slice(0, 10), ...req.body,
+  };
+  res.json({ success: true, data: await ai.generateWeeklyMealPlan(params, req.user) });
 }));
 
 module.exports = router;

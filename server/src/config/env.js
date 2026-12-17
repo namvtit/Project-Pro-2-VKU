@@ -14,8 +14,9 @@ const env = {
   FRONTEND_URL: process.env.FRONTEND_URL || 'http://localhost:3000',
   MAX_FILE_SIZE: parseInt(process.env.MAX_FILE_SIZE, 10) || 10 * 1024 * 1024,
   UPLOAD_DIR: process.env.UPLOAD_DIR || './uploads',
-  GEMINI_API_KEY: process.env.GEMINI_API_KEY || '',
-  GEMINI_MODEL: process.env.GEMINI_MODEL || 'gemini-4-hydrogen',
+  OPENAI_API_KEY: process.env.OPENAI_API_KEY || '',
+  OPENAI_MODEL: process.env.OPENAI_MODEL || 'gpt-4o-mini',
+  AI_REQUIRE_AUTH: process.env.AI_REQUIRE_AUTH === undefined ? process.env.NODE_ENV === 'production' : process.env.AI_REQUIRE_AUTH !== 'false',
 };
 
 // Validate critical env vars in production

@@ -4,6 +4,7 @@
 // Usage: node prisma/seed.js
 // Or via npm: npm run db:seed
 
+require('../src/config/env');
 const { PrismaClient } = require('@prisma/client');
 const bcrypt = require('bcryptjs');
 
@@ -13,18 +14,12 @@ const prisma = new PrismaClient();
 // Helpers
 // ─────────────────────────────────────────────────────────────────
 
-const getMondayOfWeek = (date) => {
-  const d = new Date(date);
-  const day = d.getDay();
-  const diff = d.getDate() - day + (day === 0 ? -6 : 1); // Monday
-  d.setDate(diff);
-  return d;
-};
+const { mondayOf } = require('../src/utils/calendar');
 
 const daysFromNow = (days) => {
   const d = new Date();
-  d.setDate(d.getDate() + days);
-  d.setHours(0, 0, 0, 0);
+  d.setUTCDate(d.getUTCDate() + days);
+  d.setUTCHours(0, 0, 0, 0);
   return d;
 };
 
@@ -241,7 +236,7 @@ async function main() {
   console.log('[seed] Creating weekly meal plan with Vietnamese multi-dish meals...');
 
   const today = new Date();
-  const monday = getMondayOfWeek(today);
+  const monday = mondayOf(today);
 
   /**
    * Helper: Create a meal slot with multiple dishes.

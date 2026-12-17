@@ -5,7 +5,6 @@ const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
 const { env } = require('../config/env');
-const { sendError } = require('../utils/apiResponse');
 
 /**
  * Create a multer upload middleware for a specific folder.
@@ -15,12 +14,12 @@ const { sendError } = require('../utils/apiResponse');
 const createUploader = (folder = 'general') => {
   const storage = multer.diskStorage({
     destination: (req, file, cb) => {
-      const dir = path.join(env.UPLOAD_DIR, folder);
+      const dir = path.resolve(__dirname, '..', '..', env.UPLOAD_DIR, folder);
       fs.mkdirSync(dir, { recursive: true });
       cb(null, dir);
     },
     filename: (req, file, cb) => {
-      const uniqueName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${path.extname(file.originalname)}`;
+      const uniqueName = `${Date.now()}-${crypto.randomBytes(6).toString('hex')}${({ 'image/jpeg': '.jpg', 'image/png': '.png', 'image/webp': '.webp' })[file.mimetype]}`;
       cb(null, uniqueName);
     },
   });
@@ -33,7 +32,7 @@ const createUploader = (folder = 'general') => {
       if (allowed.includes(file.mimetype)) {
         cb(null, true);
       } else {
-        cb(new Error('Only JPEG, PNG, and WebP images are allowed'), false);
+        cb(Object.assign(new Error('Only JPEG, PNG, and WebP images are allowed'), { statusCode: 400 }));
       }
     },
   });

@@ -18,6 +18,7 @@
     "@testing-library/user-event": "^14.5.2",
     "apexcharts": "3.35.5",
     "axios": "^1.16.0",
+    "onnxruntime-web": "1.27.0",
     "react": "19.0.0",
     "react-apexcharts": "1.4.0",
     "react-calendar": "^5.0.0",
@@ -37,7 +38,11 @@
     "pretty": "prettier --write \"./**/*.{js,jsx,json}\"",
     "server": "cd server && npm run dev",
     "dev": "concurrently \"npm start\" \"npm run server\"",
-    "db:setup": "cd server && npm run db:migrate && npm run db:seed"
+    "db:setup": "cd server && npm run db:migrate && npm run db:seed",
+    "prestart": "node scripts/edge-build.cjs",
+    "prebuild": "node scripts/edge-build.cjs",
+    "postbuild": "node scripts/edge-build.cjs --worker",
+    "fetch:edge": "bash scripts/fetch-edge-models.sh"
   },
   "eslintConfig": {
     "extends": [
@@ -58,7 +63,9 @@
     ]
   },
   "devDependencies": {
+    "@babel/plugin-proposal-private-property-in-object": "^7.21.11",
     "autoprefixer": "^10.4.8",
+    "concurrently": "^10.1.0",
     "postcss": "^8.4.16",
     "prettier": "^2.8.3",
     "prettier-plugin-tailwindcss": "^0.2.1",

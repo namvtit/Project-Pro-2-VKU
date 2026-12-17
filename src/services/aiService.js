@@ -8,9 +8,10 @@ import api from './api';
  * @param {File} imageFile - The food photo file
  * @returns {Promise<{ dishes: Array, totalNutrition: Object, imageUrl: string }>}
  */
-export const analyzeFood = (imageFile) => {
+export const analyzeFood = (imageFile, mode) => {
   const formData = new FormData();
   formData.append('image', imageFile);
+  if (mode) formData.append('mode', mode);
   return api.post('/ai/analyze-food', formData, {
     headers: { 'Content-Type': 'multipart/form-data' },
   });
@@ -38,8 +39,8 @@ export const scanReceipt = (imageFile) => {
  * @param {object} params.preferences
  * @returns {Promise<{ mealName, dishes: Array, totalNutrition: Object }>}
  */
-export const generateVietnameseMeal = ({ ingredients, mealType, servings, preferences }) =>
-  api.post('/ai/generate-vietnamese-meal', { ingredients, mealType, servings, preferences });
+export const generateVietnameseMeal = ({ ingredients, mealType, servings, preferences, language }) =>
+  api.post('/ai/generate-vietnamese-meal', { ingredients, mealType, servings, preferences, language });
 
 /**
  * Get AI-suggested weekly meal plan based on pantry and preferences.

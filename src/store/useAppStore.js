@@ -1,3 +1,4 @@
+import { saveDiaryEntry, removeDiaryEntry } from "services/offlineDiary.service";
 /**
  * ============================================================================
  * ChefOne — Global State Management with Zustand
@@ -15,12 +16,8 @@
 
 import { create } from "zustand";
 import { initialPantryItems } from "views/admin/pantry/variables/mockData";
-import * as apiService from "services/api";
 import * as pantryService from "services/pantryService";
 import * as recipeService from "services/recipeService";
-import * as mealPlanService from "services/mealPlanService";
-import * as calorieService from "services/calorieService";
-import * as dashboardService from "services/dashboardService";
 
 // ─── Helper: Check expiry status ───────────────────────────────────────────
 const isExpired = (expiryDate) => {
@@ -151,7 +148,7 @@ const initialWeeklyPlan = {
 // ─── Next ID counters ──────────────────────────────────────────────────────
 let nextPantryId = initialPantryItems.length + 1;
 let nextRecipeId = initialRecipes.length + 1;
-let nextCalorieEntryId = 1;
+
 
 // ─── MEAL_TYPES constant ───────────────────────────────────────────────────
 const MEAL_TYPES = ["Breakfast", "Lunch", "Dinner", "Snack"];
@@ -495,43 +492,21 @@ const useAppStore = create((set, get) => ({
     fat: 65,
   },
 
-  addCalorieEntry: (entry) =>
-    set((state) => ({
-      calorieEntries: [
-        ...state.calorieEntries,
-        { id: nextCalorieEntryId++, ...entry },
-      ],
-    })),
+  diarySyncError: "",
+  addCalorieEntry: saveDiaryEntry,
+  removeCalorieEntry: removeDiaryEntry,
 
-  removeCalorieEntry: (id) =>
-    set((state) => ({
-      calorieEntries: state.calorieEntries.filter((e) => e.id !== id),
-    })),
-
-  logPlannedMeal: (meal) => {
-    const entries = [];
-    (meal.dishes || []).forEach((dish) => {
-      const entry = {
-        id: nextCalorieEntryId++,
-        date: toISODate(new Date()),
-        mealType: meal.mealType,
-        foodName: dish.name || dish.customName || "Unknown dish",
-        quantity: 1,
-        unit: "serving",
-        calories: dish.calories || 0,
-        protein: dish.protein || 0,
-        carbs: dish.carbs || 0,
-        fat: dish.fat || 0,
-        fromPlannedMeal: true,
-      };
-      entries.push(entry);
-    });
-
-    set((state) => ({
-      calorieEntries: [...state.calorieEntries, ...entries],
-    }));
-    return entries;
-  },
+  logPlannedMeal: (meal) => (meal.dishes || []).map((dish) => saveDiaryEntry({
+    date: toISODate(new Date()),
+    mealType: meal.mealType,
+    foodName: dish.name || dish.customName,
+    quantity: 1,
+    unit: "serving",
+    calories: dish.calories || 0,
+    protein: dish.protein || 0,
+    carbs: dish.carbs || 0,
+    fat: dish.fat || 0,
+  })),
 
   getEntriesForDate: (dateStr) => {
     return get().calorieEntries.filter((e) => e.date === dateStr);

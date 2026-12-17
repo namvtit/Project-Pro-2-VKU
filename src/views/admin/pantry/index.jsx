@@ -63,6 +63,7 @@ const categoryColors = {
 const PantryImageUploadZone = ({ onItemsDetected }) => {
   const [isDragOver, setIsDragOver] = useState(false);
   const [preview, setPreview] = useState(null);
+  const [scanError, setScanError] = useState("");
   const [fileName, setFileName] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const inputRef = useRef(null);
@@ -70,6 +71,7 @@ const PantryImageUploadZone = ({ onItemsDetected }) => {
   const handleFile = async (file) => {
     if (!file || !file.type.startsWith("image/")) return;
     setFileName(file.name);
+    setScanError("");
 
     // Show preview
     const reader = new FileReader();
@@ -78,7 +80,6 @@ const PantryImageUploadZone = ({ onItemsDetected }) => {
 
     setIsAnalyzing(true);
     try {
-      // Phase 10: Call real Gemini AI receipt/grocery scanner
       const result = await scanReceipt(file);
       const data = result.data;
       setIsAnalyzing(false);
@@ -87,7 +88,7 @@ const PantryImageUploadZone = ({ onItemsDetected }) => {
         // Map items to pantry format with estimated expiry dates
         const pantryItems = data.items.map((item) => {
           const expiry = new Date();
-          expiry.setDate(expiry.getDate() + (item.estimatedExpiryDays || 7));
+          expiry.setDate(expiry.getDate() + (item.estimatedExpiryDays ?? 7));
           return {
             name: item.name,
             category: item.category || "Other",
@@ -97,16 +98,11 @@ const PantryImageUploadZone = ({ onItemsDetected }) => {
           };
         });
         onItemsDetected(pantryItems);
-      }
+      } else setScanError("No grocery items identified.");
+      if (data.warnings?.length) setScanError(data.warnings.join(" "));
     } catch (err) {
-      console.warn("[Pantry] AI receipt scan failed, using fallback:", err);
+      setScanError(err.error || err.message || "Receipt analysis failed.");
       setIsAnalyzing(false);
-      // Fallback to mock data
-      onItemsDetected([
-        { name: "Orange Juice", category: "Fruits", quantity: 1, unit: "L", expiry: "2026-05-20" },
-        { name: "Cheddar Cheese", category: "Dairy", quantity: 200, unit: "g", expiry: "2026-05-25" },
-        { name: "Whole Milk", category: "Dairy", quantity: 2, unit: "L", expiry: "2026-05-18" },
-      ]);
     }
   };
 
@@ -124,6 +120,7 @@ const PantryImageUploadZone = ({ onItemsDetected }) => {
 
   return (
     <div className="w-full">
+      {scanError && <p role="alert" className="mb-2 text-sm text-amber-700">{scanError}</p>}
       {!preview ? (
         <div
           onDragOver={(e) => { e.preventDefault(); setIsDragOver(true); }}

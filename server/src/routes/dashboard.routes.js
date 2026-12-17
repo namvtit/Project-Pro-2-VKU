@@ -3,13 +3,12 @@
 const router = require('express').Router();
 const asyncHandler = require('../utils/asyncHandler');
 const { PrismaClient } = require('@prisma/client');
+const { mondayOf } = require('../utils/calendar');
 const prisma = new PrismaClient();
 
-// Auth disabled for development
-const DEV_USER_ID = 'dev-user';
 
 router.get('/stats', asyncHandler(async (req, res) => {
-  const userId = DEV_USER_ID;
+  const userId = req.userId;
   const today = new Date().toISOString().split('T')[0];
 
   // Run all queries in parallel
@@ -21,18 +20,11 @@ router.get('/stats', asyncHandler(async (req, res) => {
         where: {
           userId,
           weekStart: {
-            gte: (() => {
-              const d = new Date();
-              const day = d.getDay();
-              const diff = d.getDate() - day + (day === 0 ? -6 : 1);
-              d.setDate(diff);
-              d.setHours(0, 0, 0, 0);
-              return d;
-            })(),
+            gte: mondayOf(new Date()),
           },
         },
       }),
-      prisma.calorieEntry.findMany({ where: { userId, date: today } }),
+      prisma.calorieEntry.findMany({ where: { userId, date: new Date(today) } }),
       prisma.pantryItem.findMany({
         where: {
           userId,

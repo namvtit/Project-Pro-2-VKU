@@ -15,7 +15,6 @@
 import React, { useState, useMemo } from "react";
 import Card from "components/card";
 import MultiDishMealSlotCard from "./components/MultiDishMealSlotCard";
-import AISuggestionModal from "./components/AISuggestionModal";
 import useAppStore from "store/useAppStore";
 import {
   useTranslation,
@@ -76,14 +75,6 @@ const isDayPast = (day, weekOffset) => {
   return dayIdx < todayIdx;
 };
 
-/**
- * Get today's date for "TODAY" badge display.
- */
-const getTodayDate = () => {
-  const today = new Date();
-  return today.getDate();
-};
-
 const MealPlanner = () => {
   const { t, language } = useTranslation();
   const weeklyPlan = useAppStore((s) => s.weeklyPlan);
@@ -100,7 +91,6 @@ const MealPlanner = () => {
   const [assignTarget, setAssignTarget] = useState(null);
   const [addDishTarget, setAddDishTarget] = useState(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [showSuggestionModal, setShowSuggestionModal] = useState(false);
   const [pastDayConfirm, setPastDayConfirm] = useState(null);
   const [isGenerating, setIsGenerating] = useState(false);
 
@@ -193,8 +183,10 @@ const MealPlanner = () => {
     setAddDishTarget(null);
   };
 
+  const [aiMessage, setAiMessage] = useState("");
   const handleAISuggest = async () => {
     setIsGenerating(true);
+    setAiMessage("");
     try {
       const { suggestMealPlan } = await import("services/aiService");
       const res = await suggestMealPlan({
@@ -214,37 +206,12 @@ const MealPlanner = () => {
       if (suggestions && Object.keys(suggestions).length > 0) {
         applyAISuggestions(suggestions);
       }
-    } catch {
-      // Fallback: generate simple mock Vietnamese meal suggestions
-      const suggestions = {};
-      DAYS.forEach((day) => {
-        if (isDayPast(day, selectedWeekOffset)) return;
-        ["Lunch", "Dinner"].forEach((mt) => {
-          const key = `${day}-${mt}`;
-          if (!weeklyPlan[key]) {
-            const dishes = [
-              { customName: "Steamed Jasmine Rice (Cơm trắng)", calories: 200, protein: 4, carbs: 44, fat: 0 },
-              { customName: mt === "Lunch" ? "Chicken Pho (Phở gà)" : "Braised Fish (Cá kho tộ)", calories: 320, protein: 28, carbs: 15, fat: 16 },
-              { customName: "Stir-fried Morning Glory (Rau muống xào)", calories: 80, protein: 3, carbs: 6, fat: 5 },
-            ];
-            if (!suggestions[day]) suggestions[day] = {};
-            suggestions[day][mt] = { dishes };
-          }
-        });
-      });
-      applyAISuggestions(suggestions);
+      setAiMessage([res.data?.nutritionDisclaimer, ...(res.data?.warnings || [])].filter(Boolean).join(" "));
+    } catch (error) {
+      setAiMessage(error.error || error.message || "Meal plan generation failed.");
     } finally {
       setIsGenerating(false);
     }
-  };
-
-  const handleShowAISuggestionModal = () => {
-    setShowSuggestionModal(true);
-  };
-
-  const handleApplySuggestions = (suggestions) => {
-    applyAISuggestions(suggestions);
-    setShowSuggestionModal(false);
   };
 
   const filteredRecipes = recipes.filter((r) => {
@@ -258,6 +225,7 @@ const MealPlanner = () => {
 
   return (
     <div>
+      {aiMessage && <p role="status" className="mb-3 text-sm text-amber-700">{aiMessage}</p>}
       {/* ─── Header with Compact Week Picker ────────────────────────────────── */}
       <div className="mt-3 mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -599,15 +567,6 @@ const MealPlanner = () => {
         </div>
       )}
 
-      {/* ─── AI Suggestion Preview Modal (Phase 11) ─────────────────────────── */}
-      {showSuggestionModal && (
-        <AISuggestionModal
-          weeklyPlan={weeklyPlan}
-          onApply={handleApplySuggestions}
-          onClose={() => setShowSuggestionModal(false)}
-          pantryItems={pantryItems}
-        />
-      )}
     </div>
   );
 };

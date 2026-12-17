@@ -3,16 +3,24 @@
 const router = require('express').Router();
 const asyncHandler = require('../utils/asyncHandler');
 const { PrismaClient } = require('@prisma/client');
+const Joi = require('joi');
+const { validate } = require('../middleware/validate');
 const prisma = new PrismaClient();
 
-// Auth disabled for development
-const DEV_USER_ID = 'dev-user';
+const fields = {
+  name: Joi.string().trim().max(250),
+  category: Joi.string().valid('Proteins', 'Vegetables', 'Fruits', 'Dairy', 'Grains', 'OilsAndCondiments', 'Spices', 'Other'),
+  quantity: Joi.number().positive().max(100000),
+  unit: Joi.string().trim().max(80),
+  expiry: Joi.date().iso(),
+};
+
 
 // List all pantry items
 router.get('/', asyncHandler(async (req, res) => {
   const { category, search } = req.query;
 
-  const where = { userId: DEV_USER_ID };
+  const where = { userId: req.userId };
   if (category && category !== 'All') {
     where.category = category;
   }
@@ -30,7 +38,7 @@ router.get('/', asyncHandler(async (req, res) => {
 
 // Get pantry stats
 router.get('/stats', asyncHandler(async (req, res) => {
-  const items = await prisma.pantryItem.findMany({ where: { userId: DEV_USER_ID } });
+  const items = await prisma.pantryItem.findMany({ where: { userId: req.userId } });
   const now = new Date();
   const threeDays = new Date(now.getTime() + 3 * 24 * 60 * 60 * 1000);
 
@@ -44,11 +52,11 @@ router.get('/stats', asyncHandler(async (req, res) => {
 }));
 
 // Add a pantry item
-router.post('/', asyncHandler(async (req, res) => {
+router.post('/', validate(Joi.object({ ...fields, name: fields.name.required(), expiry: fields.expiry.required() })), asyncHandler(async (req, res) => {
   const { name, category, quantity, unit, expiry } = req.body;
   const item = await prisma.pantryItem.create({
     data: {
-      userId: DEV_USER_ID,
+      userId: req.userId,
       name,
       category: category || 'Other',
       quantity: quantity || 1,
@@ -60,38 +68,25 @@ router.post('/', asyncHandler(async (req, res) => {
 }));
 
 // Bulk add pantry items (from receipt scanning)
-router.post('/bulk', asyncHandler(async (req, res) => {
-  const { items } = req.body;
-  if (!items || !Array.isArray(items) || items.length === 0) {
-    return res.status(400).json({ success: false, error: 'Items array is required' });
-  }
-
-  const created = [];
-  for (const item of items) {
-    const expiryDays = item.estimatedExpiryDays || 7;
-    const expiry = new Date();
-    expiry.setDate(expiry.getDate() + expiryDays);
-
-    const created_item = await prisma.pantryItem.create({
-      data: {
-        userId: DEV_USER_ID,
-        name: item.name,
-        category: item.category || 'Other',
-        quantity: item.quantity || 1,
-        unit: item.unit || 'pieces',
-        expiry,
-      },
-    });
-    created.push(created_item);
-  }
-
-  res.status(201).json({ success: true, data: created });
+router.post('/bulk', validate(Joi.object({
+  items: Joi.array().items(Joi.object({
+    ...fields, name: fields.name.required(),
+    estimatedExpiryDays: Joi.number().integer().min(0).max(3650),
+  })).min(1).max(150).required(),
+})), asyncHandler(async (req, res) => {
+  const data = await prisma.pantryItem.createManyAndReturn({
+    data: req.body.items.map(({ estimatedExpiryDays, expiry, ...item }) => ({
+      category: 'Other', quantity: 1, unit: 'pieces', ...item, userId: req.userId,
+      expiry: expiry ?? new Date(Date.now() + (estimatedExpiryDays ?? 7) * 86400000),
+    })),
+  });
+  res.status(201).json({ success: true, data });
 }));
 
 // Update a pantry item
-router.patch('/:id', asyncHandler(async (req, res) => {
+router.patch('/:id', validate(Joi.object(fields).min(1)), asyncHandler(async (req, res) => {
   const item = await prisma.pantryItem.updateMany({
-    where: { id: req.params.id, userId: DEV_USER_ID },
+    where: { id: req.params.id, userId: req.userId },
     data: req.body,
   });
   if (item.count === 0) {
@@ -104,7 +99,7 @@ router.patch('/:id', asyncHandler(async (req, res) => {
 // Delete a pantry item
 router.delete('/:id', asyncHandler(async (req, res) => {
   const item = await prisma.pantryItem.deleteMany({
-    where: { id: req.params.id, userId: DEV_USER_ID },
+    where: { id: req.params.id, userId: req.userId },
   });
   if (item.count === 0) {
     return res.status(404).json({ success: false, error: 'Item not found' });

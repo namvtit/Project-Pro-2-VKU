@@ -1,134 +1,81 @@
-// server/src/routes/calories.routes.js
-// Calorie tracker CRUD + food photo analysis + auto-sync to meal planner.
 const router = require('express').Router();
-const asyncHandler = require('../utils/asyncHandler');
+const Joi = require('joi');
 const { PrismaClient } = require('@prisma/client');
+const { validate, mealType, date } = require('../middleware/validate');
+const asyncHandler = require('../utils/asyncHandler');
+const { mondayOf } = require('../utils/calendar');
 const prisma = new PrismaClient();
 
-// Auth disabled for development
-const DEV_USER_ID = 'dev-user';
-const DEV_CALORIE_GOAL = 2000;
+const today = () => new Date().toISOString().slice(0, 10);
+const dateQuery = validate(Joi.object({ date, from: date, to: date }).and('from', 'to').without('date', ['from', 'to']), 'query');
+const serialize = (entry) => ({ ...entry, date: entry.date.toISOString().slice(0, 10) });
+const calories = async (req) => {
+  const { from, to, date: day } = req.query;
+  const range = from ? { gte: new Date(from), lte: new Date(to) } : new Date(day || today());
+  return (await prisma.calorieEntry.findMany({
+    where: { userId: req.userId, date: range }, orderBy: { createdAt: 'desc' },
+  })).map(serialize);
+};
 
-// ─── GET / — Get entries for a date ────────────────────────────────────────
-router.get('/', asyncHandler(async (req, res) => {
-  const { date } = req.query;
-  const dateStr = date || new Date().toISOString().split('T')[0];
-
-  const entries = await prisma.calorieEntry.findMany({
-    where: { userId: DEV_USER_ID, date: dateStr },
-    orderBy: { createdAt: 'desc' },
-  });
-
-  res.json({ success: true, data: entries });
+router.get('/', dateQuery, asyncHandler(async (req, res) => {
+  res.json({ success: true, data: await calories(req) });
 }));
 
-// ─── GET /summary — Daily totals ───────────────────────────────────────────
-router.get('/summary', asyncHandler(async (req, res) => {
-  const { date } = req.query;
-  const dateStr = date || new Date().toISOString().split('T')[0];
-
-  const entries = await prisma.calorieEntry.findMany({
-    where: { userId: DEV_USER_ID, date: dateStr },
-  });
-
-  const totals = entries.reduce(
-    (acc, e) => ({
-      calories: acc.calories + (e.calories || 0),
-      protein: acc.protein + (e.protein || 0),
-      carbs: acc.carbs + (e.carbs || 0),
-      fat: acc.fat + (e.fat || 0),
-    }),
-    { calories: 0, protein: 0, carbs: 0, fat: 0 }
-  );
-
-  res.json({
-    success: true,
-    data: {
-      totals,
-      entries,
-      calorieGoal: DEV_CALORIE_GOAL,
-      remaining: Math.max(0, DEV_CALORIE_GOAL - totals.calories),
-    },
-  });
+router.get('/summary', dateQuery, asyncHandler(async (req, res) => {
+  const entries = await calories(req);
+  const totals = Object.fromEntries(['calories', 'protein', 'carbs', 'fat'].map((key) =>
+    [key, entries.reduce((sum, entry) => sum + entry[key], 0)]));
+  const calorieGoal = req.user.calorieGoal;
+  res.json({ success: true, data: {
+    totals, entries, calorieGoal, remaining: Math.max(0, calorieGoal - totals.calories),
+  } });
 }));
 
-// ─── POST / — Add a calorie entry (manual) ─────────────────────────────────
-router.post('/', asyncHandler(async (req, res) => {
-  const { date, mealType, foodName, quantity, unit, calories, protein, carbs, fat, fromPhoto, autoLog } = req.body;
-
-  const entry = await prisma.calorieEntry.create({
-    data: {
-      userId: DEV_USER_ID,
-      date: date || new Date().toISOString().split('T')[0],
-      mealType: mealType || 'Snack',
-      foodName,
-      quantity: quantity || 1,
-      unit: unit || 'serving',
-      calories: calories || 0,
-      protein: protein || 0,
-      carbs: carbs || 0,
-      fat: fat || 0,
-      fromPhoto: fromPhoto || false,
-    },
-  });
-
-  // Auto-log to meal planner if requested (fromPhoto or autoLog flag)
-  if (autoLog || fromPhoto) {
-    const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    const today = new Date();
-    const dayKey = days[today.getDay()];
-
-    // Get Monday of current week
-    const monday = new Date(today);
-    const diff = today.getDate() - today.getDay() + (today.getDay() === 0 ? -6 : 1);
-    monday.setDate(diff);
-    monday.setHours(0, 0, 0, 0);
-
-    // Upsert meal slot
-    const slot = await prisma.mealSlot.upsert({
-      where: {
-        userId_weekStart_day_mealType: {
-          userId: DEV_USER_ID,
-          weekStart: monday,
-          day: dayKey,
-          mealType: entry.mealType,
-        },
-      },
-      create: {
-        userId: DEV_USER_ID,
-        weekStart: monday,
-        day: dayKey,
-        mealType: entry.mealType,
-        synced: true,
-      },
-      update: { synced: true },
+const macro = Joi.number().min(0).max(10000).default(0);
+router.post('/', validate(Joi.object({
+  clientId: Joi.string().guid(),
+  date, mealType: mealType.default('Snack'),
+  foodName: Joi.string().trim().max(250).required(),
+  quantity: Joi.number().positive().max(100000).default(1),
+  unit: Joi.string().trim().max(150).default('serving'),
+  calories: macro.integer(), protein: macro, carbs: macro, fat: macro,
+  fromPhoto: Joi.boolean().default(false), autoLog: Joi.boolean().default(false),
+})), asyncHandler(async (req, res) => {
+  const { clientId, date: day, autoLog, ...fields } = req.body;
+  const userId = req.userId;
+  const entryDate = new Date(day || today());
+  let entry;
+  try {
+    entry = await prisma.$transaction(async (tx) => {
+      const data = { ...fields, date: entryDate, userId };
+      const created = await tx.calorieEntry.create({ data: clientId ? { ...data, id: clientId } : data });
+      if (autoLog || fields.fromPhoto) {
+        const weekday = entryDate.getUTCDay();
+        const weekStart = mondayOf(entryDate);
+        const slotKey = { userId, weekStart, day: ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'][weekday], mealType: fields.mealType };
+        const slot = await tx.mealSlot.upsert({
+          where: { userId_weekStart_day_mealType: slotKey },
+          create: { ...slotKey, synced: true }, update: { synced: true },
+        });
+        await tx.mealSlotDish.create({ data: {
+          mealSlotId: slot.id, customName: created.foodName, calories: created.calories,
+          protein: Math.round(created.protein), carbs: Math.round(created.carbs),
+          fat: Math.round(created.fat), sortOrder: 0,
+        } });
+      }
+      return created;
     });
-
-    // Add dish to the slot
-    await prisma.mealSlotDish.create({
-      data: {
-        mealSlotId: slot.id,
-        customName: entry.foodName,
-        calories: entry.calories,
-        protein: entry.protein,
-        carbs: entry.carbs,
-        fat: entry.fat,
-        sortOrder: 0,
-      },
-    });
+  } catch (error) {
+    if (!clientId || error.code !== 'P2002') throw error;
+    entry = await prisma.calorieEntry.findFirst({ where: { id: clientId, userId } });
+    if (!entry) throw error;
   }
-
-  res.status(201).json({ success: true, data: entry });
+  res.status(201).json({ success: true, data: serialize(entry) });
 }));
 
-// ─── DELETE /:id — Delete an entry ────────────────────────────────────────
 router.delete('/:id', asyncHandler(async (req, res) => {
-  const entry = await prisma.calorieEntry.deleteMany({
-    where: { id: req.params.id, userId: DEV_USER_ID },
-  });
-  if (entry.count === 0) {
-    return res.status(404).json({ success: false, error: 'Entry not found' });
-  }
+  const entry = await prisma.calorieEntry.deleteMany({ where: { id: req.params.id, userId: req.userId } });
+  if (!entry.count) return res.status(404).json({ success: false, error: 'Entry not found' });
   res.json({ success: true, data: null });
 }));
 

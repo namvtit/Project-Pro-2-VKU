@@ -13,12 +13,13 @@ const API_BASE_URL = process.env.REACT_APP_API_URL || '/api/v1';
 const api = axios.create({
   baseURL: API_BASE_URL,
   headers: { 'Content-Type': 'application/json' },
+  timeout: 150000,
 });
 
 // ─── Request interceptor: attach JWT token ─────────────────────────────────
 api.interceptors.request.use((config) => {
   const token = localStorage.getItem('chefone_token');
-  if (token) {
+  if (token && !config.headers.Authorization) {
     config.headers.Authorization = `Bearer ${token}`;
   }
   return config;
@@ -28,8 +29,8 @@ api.interceptors.request.use((config) => {
 api.interceptors.response.use(
   (res) => res.data, // Unwrap: return { success, data, meta } directly
   (err) => {
-    // Auth disabled for development — 401 no longer redirects
-    return Promise.reject(err.response?.data || err);
+    const response = err.response;
+    return Promise.reject(response ? { ...response.data, status: response.status } : err);
   }
 );
 

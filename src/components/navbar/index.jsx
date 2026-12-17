@@ -18,6 +18,12 @@ const Navbar = (props) => {
   const { onOpenSidenav, brandText } = props;
   const [darkmode, setDarkmode] = React.useState(false);
   const { t, language, setLanguage } = useTranslation();
+  const signedIn = Boolean(localStorage.getItem("chefone_token"));
+  const signOut = () => {
+    localStorage.removeItem("chefone_token");
+    localStorage.removeItem("chefone_profile");
+    window.dispatchEvent(new Event("chefone-session"));
+  };
   const translatedBrandText = t.routeByName?.[brandText] || brandText;
 
   return (
@@ -185,12 +191,13 @@ const Navbar = (props) => {
                 </button>
 
                 <div className="my-3 h-px w-full bg-gray-200/80 dark:bg-white/10" />
-                <a
-                  href="/auth/sign-in"
+                <Link
+                  to="/auth/sign-in"
+                  onClick={signedIn ? signOut : undefined}
                   className="text-sm font-medium text-red-500 transition duration-150 ease-out hover:text-red-600 hover:ease-in"
                 >
-                  {t.navbar.logOut}
-                </a>
+                  {signedIn ? t.navbar.logOut : language === "vi" ? "Đăng nhập" : "Sign In"}
+                </Link>
               </div>
             </div>
           }

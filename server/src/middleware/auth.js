@@ -41,4 +41,22 @@ const authenticate = async (req, res, next) => {
   }
 };
 
-module.exports = { authenticate };
+async function resolveProfile(req, res, next) {
+  if (req.headers.authorization) return authenticate(req, res, next);
+  if (env.AI_REQUIRE_AUTH) return authenticate(req, res, next);
+  return next();
+}
+
+async function resolveAccount(req, res, next) {
+  if (req.headers.authorization || env.NODE_ENV === 'production') return authenticate(req, res, next);
+  try {
+    req.user = await prisma.user.findUnique({ where: { email: 'demo@chefone.app' } });
+    if (!req.user) return sendError(res, 'Sign in or seed the development database', 401);
+    req.userId = req.user.id;
+    next();
+  } catch (error) {
+    next(error);
+  }
+}
+
+module.exports = { authenticate, resolveProfile, resolveAccount };

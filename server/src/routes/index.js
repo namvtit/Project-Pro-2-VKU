@@ -19,12 +19,15 @@ router.get('/', (req, res) => {
   sendSuccess(res, { message: 'ChefOne API v1' });
 });
 
+const { resolveAccount, authenticate } = require('../middleware/auth');
+router.use('/auth', require('./auth.routes'));
+
 // Feature routes
 router.use('/ai', require('./ai.routes'));
 router.use('/recipes', require('./recipes.routes'));
-router.use('/pantry', require('./pantry.routes'));
-router.use('/meal-plan', require('./mealPlan.routes'));
-router.use('/calories', require('./calories.routes'));
-router.use('/dashboard', require('./dashboard.routes'));
+router.use('/pantry', resolveAccount, require('./pantry.routes'));
+router.use('/meal-plan', resolveAccount, require('./mealPlan.routes'));
+router.use('/calories', authenticate, require('./calories.routes'));
+router.use('/dashboard', resolveAccount, require('./dashboard.routes'));
 
 module.exports = router;

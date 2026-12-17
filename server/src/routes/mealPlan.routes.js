@@ -5,26 +5,16 @@ const asyncHandler = require('../utils/asyncHandler');
 const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
 
-// Auth disabled for development
-const DEV_USER_ID = 'dev-user';
 
-// ─── Helper: Get Monday of the week containing a date ──────────────────────
-const getMondayOfWeek = (date) => {
-  const d = new Date(date);
-  const day = d.getDay();
-  const diff = d.getDate() - day + (day === 0 ? -6 : 1);
-  d.setDate(diff);
-  d.setHours(0, 0, 0, 0);
-  return d;
-};
+const { mondayOf } = require('../utils/calendar');
 
 // ─── GET /week — Get all meal slots for a week ─────────────────────────────
 router.get('/week', asyncHandler(async (req, res) => {
   const { date } = req.query;
-  const monday = getMondayOfWeek(date || new Date());
+  const monday = mondayOf(date || new Date());
 
   const slots = await prisma.mealSlot.findMany({
-    where: { userId: DEV_USER_ID, weekStart: monday },
+    where: { userId: req.userId, weekStart: monday },
     include: {
       dishes: {
         orderBy: { sortOrder: 'asc' },
@@ -40,19 +30,19 @@ router.get('/week', asyncHandler(async (req, res) => {
 router.put('/slot', asyncHandler(async (req, res) => {
   const { weekStart, day, mealType, dishes } = req.body;
 
-  const monday = getMondayOfWeek(weekStart || new Date());
+  const monday = mondayOf(weekStart || new Date());
 
   // Upsert the meal slot
   const slot = await prisma.mealSlot.upsert({
     where: {
       userId_weekStart_day_mealType: {
-        userId: DEV_USER_ID,
+        userId: req.userId,
         weekStart: monday,
         day,
         mealType,
       },
     },
-    create: { userId: DEV_USER_ID, weekStart: monday, day, mealType },
+    create: { userId: req.userId, weekStart: monday, day, mealType },
     update: {},
   });
 
@@ -94,7 +84,7 @@ router.put('/slot', asyncHandler(async (req, res) => {
 // ─── DELETE /slot/:id — Remove a meal slot ────────────────────────────────
 router.delete('/slot/:id', asyncHandler(async (req, res) => {
   const slot = await prisma.mealSlot.deleteMany({
-    where: { id: req.params.id, userId: DEV_USER_ID },
+    where: { id: req.params.id, userId: req.userId },
   });
   if (slot.count === 0) {
     return res.status(404).json({ success: false, error: 'Meal slot not found' });
@@ -109,7 +99,7 @@ router.post('/slot/:slotId/dish', asyncHandler(async (req, res) => {
 
   // Verify ownership
   const slot = await prisma.mealSlot.findFirst({
-    where: { id: slotId, userId: DEV_USER_ID },
+    where: { id: slotId, userId: req.userId },
   });
   if (!slot) {
     return res.status(404).json({ success: false, error: 'Meal slot not found' });
@@ -144,7 +134,7 @@ router.delete('/dish/:id', asyncHandler(async (req, res) => {
     where: { id: req.params.id },
     include: { mealSlot: true },
   });
-  if (!dish || dish.mealSlot.userId !== DEV_USER_ID) {
+  if (!dish || dish.mealSlot.userId !== req.userId) {
     return res.status(404).json({ success: false, error: 'Dish not found' });
   }
 
