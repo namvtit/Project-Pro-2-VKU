@@ -1,4 +1,17 @@
-# ChefOne | Hybrid Edge–Cloud Nutrition & Kitchen Assistant
+<h1 align="center">ChefOne</h1>
+
+<p align="center"><strong>Hybrid edge–cloud nutrition and kitchen assistant for Vietnamese family meals</strong></p>
+
+<p align="center">
+  <img alt="React 19" src="https://img.shields.io/badge/React-19-007A9A?style=flat-square&amp;logo=react&amp;logoColor=white">
+  <img alt="Tailwind CSS 3" src="https://img.shields.io/badge/Tailwind%20CSS-3-087F9C?style=flat-square&amp;logo=tailwindcss&amp;logoColor=white">
+  <img alt="ONNX Runtime Web" src="https://img.shields.io/badge/ONNX%20Runtime%20Web-1.27-6850A4?style=flat-square&amp;logo=onnx&amp;logoColor=white">
+  <img alt="Node.js / Express" src="https://img.shields.io/badge/Node.js-Express%204-35784A?style=flat-square&amp;logo=nodedotjs&amp;logoColor=white">
+  <img alt="Prisma ORM" src="https://img.shields.io/badge/Prisma-6-384A70?style=flat-square&amp;logo=prisma&amp;logoColor=white">
+  <img alt="PostgreSQL" src="https://img.shields.io/badge/PostgreSQL-Data-4169A8?style=flat-square&amp;logo=postgresql&amp;logoColor=white">
+  <img alt="OpenAI-Compatible API" src="https://img.shields.io/badge/OpenAI--Compatible%20API-Cloud-21786B?style=flat-square">
+  <img alt="MIT License" src="https://img.shields.io/badge/License-MIT-B36220?style=flat-square">
+</p>
 
 ChefOne brings pantry inventory, cooking, meal planning, and nutrition tracking into a single workflow for Vietnamese households. It recognizes food in the browser and estimates portions and macronutrients from a local USDA dataset. Cloud AI handles more detailed tasks such as recognizing individual dishes in a **mâm cơm Việt**, reading grocery receipts, and planning meals. The nutrition diary remains usable offline and syncs to PostgreSQL after sign-in.
 
@@ -10,33 +23,72 @@ ChefOne brings pantry inventory, cooking, meal planning, and nutrition tracking 
 | Data | Prisma ORM 6, PostgreSQL, browser localStorage and Cache Storage, USDA FNDDS |
 | Cloud AI | OpenAI SDK and an OpenAI-compatible Chat Completions API with vision and JSON mode |
 
-## System architecture
+## 📸 App showcase
+
+Captured in Chromium using the demo account. The food scan ran offline on the device, and the recipe wizard shows a live cloud-generated meal.
+
+| Dashboard | Seven-day nutrition analytics |
+| --- | --- |
+| [![Dashboard with four KPIs and an expiry alert](docs/screenshots/dashboard.png)](docs/screenshots/dashboard.png) | [![ApexCharts calorie and macro views](docs/screenshots/nutrition-analytics.png)](docs/screenshots/nutrition-analytics.png) |
+| Pantry alerts, daily calories, and kitchen shortcuts. | Calorie trends, macro breakdown, and daily summaries under **Nutrition & Tracking**. |
+
+| Offline food recognition | Mâm cơm Việt recipe generator |
+| --- | --- |
+| [![Edge AI confidence and estimated dishes from a food photo](docs/screenshots/nutrition-edge-ai.png)](docs/screenshots/nutrition-edge-ai.png) | [![Live Vietnamese multi-dish meal with nutrition estimates](docs/screenshots/recipe-generator.png)](docs/screenshots/recipe-generator.png) |
+| On-device recognition of the NutriLens sample photo with USDA portion and nutrition estimates. | Live recipe results with per-dish nutrition and meal totals. |
+
+| Weekly meal planner | Pantry manager |
+| --- | --- |
+| [![Weekly planner with multiple dishes in meal slots](docs/screenshots/meal-planner.png)](docs/screenshots/meal-planner.png) | [![Pantry manager with ingredient categories and expiry badges](docs/screenshots/pantry.png)](docs/screenshots/pantry.png) |
+| Color-coded meal slots and weekly totals. | Inventory with category filters, quantities, and expiry badges. |
+
+<details>
+<summary>Smart Shopping List</summary>
+
+[![Smart Grocery List with ingredients missing from the pantry](docs/screenshots/smart-shopping-list.png)](docs/screenshots/smart-shopping-list.png)
+
+The list appears in **Pantry Manager** and shows ingredients from planned recipes that are missing from the pantry.
+
+</details>
+
+## 🧭 System architecture
+
+### Hybrid Edge–Cloud Architecture
 
 ```mermaid
-flowchart LR
-    Photo["Food photo or camera"] --> Edge["Browser worker<br/>Swin-Food101 and MobileCLIP-S2<br/>SlimSAM segmentation"]
-    USDA["Local USDA nutrition database"] --> Estimate["Local dish, portion, and macro estimates"]
-    Edge --> Estimate
-    Estimate --> Review["Review food results"]
-    Photo -->|"Manual mâm cơm analysis"| API["Express API<br/>Joi validation and JWT profile lookup"]
-    Estimate -->|"Online and low confidence or unavailable edge result"| API
-    Tasks["Receipt scan, recipe wizard,<br/>Vietnamese meal, weekly planner"] --> API
-    API <-->|"Authenticated profile lookup"| DB[("PostgreSQL")]
-    API --> Cloud["OpenAI-compatible API<br/>Vision and text in JSON mode"]
-    Cloud --> Checks["Response validation<br/>Allergen warnings and macro checks"]
-    Checks --> Review
-    Checks --> Kitchen["Pantry, recipes, and weekly planner"]
-    Review --> Diary["Local nutrition diary"]
-    Diary --> Charts["Dashboard and 7-day ApexCharts analytics"]
-    Diary -->|"Online with a valid JWT"| Sync["Calorie API · retry-safe sync"]
-    Sync --> DB
+flowchart TB
+    Photo["Meal photo or camera"] --> Worker["Browser ONNX worker<br/>Swin-Food101 · MobileCLIP-S2 · SlimSAM"]
+    Worker --> Router{"Confidence router"}
+    USDA[("Local USDA<br/>nutrition lookup")] --> Router
+    Router -->|"Local estimate"| Review["Review dish and macro estimates"]
+    Router -->|"Low confidence, unavailable edge,<br/>or manual mâm cơm analysis"| Guard["Express API · 3-layer guardrails"]
+    Tasks["Receipt · recipe · weekly plan"] --> Guard
+    Guard -->|"Joi validation and profile context<br/>WHO and Vietnamese meal guidance"| AI["OpenAI-compatible provider"]
+    AI --> Output["JSON shape, allergy, and<br/>macro-calorie checks"]
+    Output --> Review
+    Output --> Kitchen["Pantry, recipes, and weekly plan"]
+    Review --> Diary[("Local diary · localStorage")]
+    Diary -->|"Online with JWT"| Sync["Retry-safe calorie API"]
+    Sync --> DB[("PostgreSQL")]
+    DB -.->|"Account nutrition profile"| Guard
+
+    classDef edge fill:#DDF7EF,stroke:#147D68,color:#073D31,stroke-width:2px
+    classDef route fill:#FFF0CF,stroke:#B97310,color:#522E04,stroke-width:2px
+    classDef cloud fill:#ECE5FF,stroke:#7754C4,color:#372167,stroke-width:2px
+    classDef data fill:#E1EFFF,stroke:#3870AB,color:#143B63,stroke-width:2px
+    classDef action fill:#F4F4F5,stroke:#71717A,color:#27272A,stroke-width:1px
+    class Worker,USDA edge
+    class Router route
+    class Guard,AI,Output cloud
+    class Diary,Sync,DB data
+    class Photo,Tasks,Review,Kitchen action
 ```
 
 - **Edge AI.** A single-threaded WebAssembly worker runs Swin-Food101 and MobileCLIP-S2 for recognition and SlimSAM for segmentation. The app looks up recognized dishes in the bundled USDA table and scales nutrients to estimated portions. The production service worker caches the app shell and runtime assets, and the inference worker stores downloaded model weights in Cache Storage.
 - **Cloud AI.** Express calls a configurable OpenAI-compatible endpoint. A scan can upload the image automatically when the browser is online and confidence is below `0.65` or local inference is unavailable. **Analyze Vietnamese Meal (Cloud AI)** explicitly requests multi-dish analysis. Cloud AI also powers receipt extraction, the single-recipe wizard, Vietnamese meal generation, and weekly plan suggestions.
 - **Offline-first sync.** The diary writes entries to localStorage before attempting a network request. Anonymous entries are assigned to the first account verified after sign-in. The calorie API uses client-generated UUIDs to prevent duplicate rows on retry. Photo entries and their corresponding planner dishes are written in one database transaction.
 
-## Three-layer nutrition guardrails
+## 🛡️ Three-layer nutrition guardrails
 
 | Layer | Implementation |
 | --- | --- |
@@ -46,7 +98,30 @@ flowchart LR
 
 Nutrition values are reference estimates only and do not constitute medical advice. Allergy warnings depend on ingredient names identified or returned by the model. Hidden ingredients and cross-contact are outside the scope of the checks. The application validates dish-level macronutrient estimates and calculates meal totals. Full-day numeric checks for sodium, free sugars, and other WHO targets remain future work.
 
-## Core features and user flows
+## 🍽️ Core features and user flows
+
+### Closed-Loop Kitchen Workflow
+
+```mermaid
+flowchart LR
+    Receipt["Scan receipt"] --> Pantry["Review and stock pantry"]
+    Pantry --> Recipe["Generate AI recipe<br/>or mâm cơm"]
+    Recipe --> Scan["Scan the served meal<br/>with hybrid AI"]
+    Scan --> Diary["Log offline<br/>and sync after sign-in"]
+    Diary --> Analytics["Review 7-day<br/>nutrition analytics"]
+    Analytics --> Planner["Plan meals and<br/>generate shopping list"]
+    Planner -.->|"Restock missing ingredients"| Pantry
+
+    classDef intake fill:#FFF0CF,stroke:#B97310,color:#522E04,stroke-width:2px
+    classDef ai fill:#ECE5FF,stroke:#7754C4,color:#372167,stroke-width:2px
+    classDef logs fill:#DDF7EF,stroke:#147D68,color:#073D31,stroke-width:2px
+    classDef plan fill:#E1EFFF,stroke:#3870AB,color:#143B63,stroke-width:2px
+    class Receipt,Pantry intake
+    class Recipe,Scan ai
+    class Diary,Analytics logs
+    class Planner plan
+```
+
 
 1. **Receipt to pantry.** Upload a grocery receipt, review extracted names, quantities, categories, estimated expiry dates, and any allergy warnings, then bulk-add the items. The pantry flags expiring and expired inventory.
 2. **Pantry to recipe.** Select ingredients from the pantry or enter them manually. The seven-step wizard generates a single recipe with ingredients, instructions, and nutrition estimates, or a Vietnamese meal with **cơm** (rice), **canh** (soup), **món mặn** (savory protein), and **rau** (vegetables).
@@ -56,7 +131,7 @@ Nutrition values are reference estimates only and do not constitute medical advi
 6. **Dashboard and seven-day analytics.** Review daily calorie and macro totals, recent trends in ApexCharts, and kitchen status from the dashboard.
 7. **JWT sign-in and profile setup.** Sign in with the seeded demo account. The application loads account goals from `GET /api/v1/auth/me`, and cloud requests use the dietary preferences and allergies stored on the account. The seed defines the demo profile.
 
-## Quick start
+## 🚀 Quick start
 
 ### 1. Install dependencies
 
@@ -74,6 +149,9 @@ cp server/.env.example server/.env
 
 Edit `server/.env` using the [environment template](server/.env.example). Keep credentials in that local file or in the hosting environment.
 
+<details>
+<summary>Server environment variables</summary>
+
 | Variable | Purpose and default |
 | --- | --- |
 | `DATABASE_URL` | PostgreSQL connection string for the target database. Create a dedicated database for the demo. |
@@ -86,6 +164,8 @@ Edit `server/.env` using the [environment template](server/.env.example). Keep c
 | `PORT`, `NODE_ENV` | Server port and environment. Default to `5000` and `development`. |
 | `FRONTEND_URL` | Comma-separated CORS origins. Defaults to `http://localhost:3000`. Set this to the application origin for a deployed build. |
 | `MAX_FILE_SIZE`, `UPLOAD_DIR` | Image upload limit and storage directory. Default to 10 MiB and `server/uploads/`. |
+
+</details>
 
 ### 3. Prepare inference and nutrition assets
 
@@ -126,9 +206,12 @@ The active migration history starts with a PostgreSQL baseline. The original SQL
 
 For a separate frontend deployment, set `REACT_APP_API_URL` to the API URL ending in `/api/v1` at build time and set the backend CORS origin in `FRONTEND_URL`. Set `REACT_APP_CONFIDENCE_THRESHOLD` before starting or building the frontend to override the default scan threshold.
 
-## API overview and verification
+## 🔌 API overview and verification
 
 Routes are relative to `/api/v1`. Protected requests use `Authorization: Bearer <token>`. The standalone server health endpoint is `GET /health`.
+
+<details>
+<summary>API routes by feature</summary>
 
 | Area | Endpoints |
 | --- | --- |
@@ -141,19 +224,21 @@ Routes are relative to `/api/v1`. Protected requests use `Authorization: Bearer 
 | Calories | `GET` and `POST /calories`, `GET /calories/summary`, `DELETE /calories/:id` |
 | Dashboard | `GET /dashboard/stats` |
 
+</details>
+
 The production build and four automated guardrail tests passed. In a live verification run, all five AI operations returned HTTP 200 with valid response shapes. The allergy test flagged a receipt item containing peanuts and the recipe test omitted peanuts for a profile that declared the allergy. The largest difference from calculated macro energy was 9 kcal across 44 returned nutrition records.
 
 In Chromium, a food photo was analyzed offline after a reload. Three diary entries survived another reload, synced after sign-in, and were reflected in the analytics view. Manual cloud analysis also displayed and saved three dishes. The verified browser flow recorded zero asset failures and zero error-level console messages. Pantry add and bulk writes, planner slot updates, and shopping-list generation passed. A pre-push scan of the staged files and reachable Git history found zero real credentials or private environment files.
 
 Re-run the deterministic checks with `npm --prefix server test`. For an end-to-end check, complete an initial online scan, take Chromium offline, reload, scan and save a photo, then reconnect and sign in. Confirm the pending entries sync once and appear in the seven-day analytics view.
 
-## Limitations and future work
+## 🧪 Limitations and future work
 
 - **Cloud latency.** In the live verification run, receipt extraction took about 8 seconds and the weekly-plan request took about 62 seconds. Time varies with provider, model, and request size.
 - **Full-day nutrition checks.** Add daily sodium and free-sugar fields and aggregate nutrients across meals so the application can evaluate numeric WHO targets.
 - **Vietnamese dish coverage.** Extend the edge vocabulary and validate it against more Vietnamese dishes and shared plates. The cloud can supplement recognition when the edge estimate is uncertain.
 
-## Acknowledgements and license
+## 📚 Acknowledgements and license
 
 - The application builds on the ChefOne AI web project and the Horizon UI React dashboard template. [ChefOne upstream](https://github.com/Tienphucpk/chefone-ai-web) · [Horizon UI](https://github.com/horizon-ui/horizon-tailwind-react)
 - The browser inference and nutrition integration adapts NutriLens by Thejus Dutt at revision `117302d`. The bundled nutrition table is derived from USDA Survey Foods data. [NutriLens upstream](https://github.com/thejusdutt/nutrilens)
