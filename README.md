@@ -1,94 +1,160 @@
-# ChefOne Hybrid Nutrition & Kitchen Assistant
+# ChefOne | Hybrid Edge–Cloud Nutrition & Kitchen Assistant
 
-ChefOne combines the React 19 kitchen dashboard, pantry, recipes, meal planner, shopping list and nutrition diary with NutriLens browser inference and OpenAI cloud analysis. Express 4 and Prisma 6 use PostgreSQL for server-side data.
+ChefOne brings pantry inventory, cooking, meal planning, and nutrition tracking into a single workflow for Vietnamese households. It recognizes food in the browser and estimates portions and macronutrients from a local USDA dataset. Cloud AI handles more detailed tasks such as recognizing individual dishes in a **mâm cơm Việt**, reading grocery receipts, and planning meals. The nutrition diary remains usable offline and syncs to PostgreSQL after sign-in.
 
-## Local setup
+| Layer | Technologies |
+| --- | --- |
+| Web application | React 19, Tailwind CSS 3, Zustand, ApexCharts |
+| On-device AI | ONNX Runtime Web 1.27, Swin-Food101, MobileCLIP-S2, SlimSAM |
+| Backend | Node.js, Express 4, Joi, JWT bearer authentication |
+| Data | Prisma ORM 6, PostgreSQL, browser localStorage and Cache Storage, USDA FNDDS |
+| Cloud AI | OpenAI SDK and an OpenAI-compatible Chat Completions API with vision and JSON mode |
 
-Use Node.js 22, npm, PostgreSQL and a current browser with WebAssembly SIMD. The asset installer uses Bash, curl and sha256sum.
+## System architecture
+
+```mermaid
+flowchart LR
+    Photo["Food photo or camera"] --> Edge["Browser worker<br/>Swin-Food101 and MobileCLIP-S2<br/>SlimSAM segmentation"]
+    USDA["Local USDA nutrition database"] --> Estimate["Local dish, portion, and macro estimates"]
+    Edge --> Estimate
+    Estimate --> Review["Review food results"]
+    Photo -->|"Manual mâm cơm analysis"| API["Express API<br/>Joi validation and JWT profile lookup"]
+    Estimate -->|"Online and low confidence or unavailable edge result"| API
+    Tasks["Receipt scan, recipe wizard,<br/>Vietnamese meal, weekly planner"] --> API
+    API <-->|"Authenticated profile lookup"| DB[("PostgreSQL")]
+    API --> Cloud["OpenAI-compatible API<br/>Vision and text in JSON mode"]
+    Cloud --> Checks["Response validation<br/>Allergen warnings and macro checks"]
+    Checks --> Review
+    Checks --> Kitchen["Pantry, recipes, and weekly planner"]
+    Review --> Diary["Local nutrition diary"]
+    Diary --> Charts["Dashboard and 7-day ApexCharts analytics"]
+    Diary -->|"Online with a valid JWT"| Sync["Calorie API · retry-safe sync"]
+    Sync --> DB
+```
+
+- **Edge AI.** A single-threaded WebAssembly worker runs Swin-Food101 and MobileCLIP-S2 for recognition and SlimSAM for segmentation. The app looks up recognized dishes in the bundled USDA table and scales nutrients to estimated portions. The production service worker caches the app shell and runtime assets, and the inference worker stores downloaded model weights in Cache Storage.
+- **Cloud AI.** Express calls a configurable OpenAI-compatible endpoint. A scan can upload the image automatically when the browser is online and confidence is below `0.65` or local inference is unavailable. **Analyze Vietnamese Meal (Cloud AI)** explicitly requests multi-dish analysis. Cloud AI also powers receipt extraction, the single-recipe wizard, Vietnamese meal generation, and weekly plan suggestions.
+- **Offline-first sync.** The diary writes entries to localStorage before attempting a network request. Anonymous entries are assigned to the first account verified after sign-in. The calorie API uses client-generated UUIDs to prevent duplicate rows on retry. Photo entries and their corresponding planner dishes are written in one database transaction.
+
+## Three-layer nutrition guardrails
+
+| Layer | Implementation |
+| --- | --- |
+| Input validation and profile context | Joi validates AI and calorie route inputs. For authenticated AI requests, the backend reads `calorieGoal`, `dietaryPreferences`, and `allergies` from the database and places them in a structured profile block in the system message. Request data is sent in a separate user message. |
+| Nutrition grounding | The browser uses USDA FoodData Central Survey Foods (FNDDS 2021–2023) for local nutrient lookups. Meal-generation prompts use WHO healthy-diet targets for fruit and vegetables, free sugars, total fat, saturated fat, and sodium. Vietnamese meal prompts specify rice, soup, a savory protein, and a vegetable dish. [WHO Healthy Diet guidance](https://www.who.int/news-room/fact-sheets/detail/healthy-diet) |
+| Deterministic output checks | The API requests JSON object mode, parses and checks the response shape, and compares identified ingredient and dish names with declared allergens. Nutrition checks normalize invalid values and reconcile calories against `4P + 4C + 9F` when the difference exceeds the configured tolerance. |
+
+Nutrition values are reference estimates only and do not constitute medical advice. Allergy warnings depend on ingredient names identified or returned by the model. Hidden ingredients and cross-contact are outside the scope of the checks. The application validates dish-level macronutrient estimates and calculates meal totals. Full-day numeric checks for sodium, free sugars, and other WHO targets remain future work.
+
+## Core features and user flows
+
+1. **Receipt to pantry.** Upload a grocery receipt, review extracted names, quantities, categories, estimated expiry dates, and any allergy warnings, then bulk-add the items. The pantry flags expiring and expired inventory.
+2. **Pantry to recipe.** Select ingredients from the pantry or enter them manually. The seven-step wizard generates a single recipe with ingredients, instructions, and nutrition estimates, or a Vietnamese meal with **cơm** (rice), **canh** (soup), **món mặn** (savory protein), and **rau** (vegetables).
+3. **Hybrid food recognition.** Upload or capture a meal photo in **Nutrition & Tracking**. Review the locally estimated dishes and confidence. When connected, request a cloud review of the whole meal or let a low-confidence scan trigger the fallback.
+4. **Offline diary and sync.** Log detected dishes or enter a meal manually. Entries survive a reload on the same device. Sign in and reconnect to sync pending entries to PostgreSQL.
+5. **Weekly planner and smart shopping list.** Build a weekly meal plan or apply cloud suggestions to open slots. Generate a shopping list by comparing planned recipe ingredients with current pantry inventory.
+6. **Dashboard and seven-day analytics.** Review daily calorie and macro totals, recent trends in ApexCharts, and kitchen status from the dashboard.
+7. **JWT sign-in and profile setup.** Sign in with the seeded demo account. The application loads account goals from `GET /api/v1/auth/me`, and cloud requests use the dietary preferences and allergies stored on the account. The seed defines the demo profile.
+
+## Quick start
+
+### 1. Install dependencies
+
+Use **Node.js 22+**, **npm 9+**, a running **PostgreSQL** instance, and a current browser with WebAssembly SIMD. The locked OpenAI SDK and Concurrently packages require Node.js 22 or newer for the complete application. The model downloader requires Bash, curl, and sha256sum.
 
 ```bash
+git clone https://github.com/namvtit/Project-Pro-2-VKU.git
+cd Project-Pro-2-VKU
 npm ci
 npm ci --prefix server
-npm run fetch:edge
 cp server/.env.example server/.env
 ```
 
-Create an empty PostgreSQL database and set `DATABASE_URL` in `server/.env`. Set a strong `JWT_SECRET`, and set `OPENAI_API_KEY` for cloud features. `OPENAI_MODEL` defaults to `gpt-4o-mini`. The diary and on-device scan can run while the OpenAI key is unset. Cloud endpoints return 503 in that configuration. [OpenAI API keys](https://platform.openai.com/api-keys)
+### 2. Configure the backend
 
-```bash
-cd server
-npx prisma migrate deploy
-npm run db:seed
-cd ..
-npm run dev
-```
+Edit `server/.env` using the [environment template](server/.env.example). Keep credentials in that local file or in the hosting environment.
 
-Open `http://localhost:3000`. Use **Nutrition & Tracking** for food photos or to log meals manually. The demo sign-in is **demo@chefone.app** with password **demo1234**. The seed command replaces the contents of the target database and is intended for a dedicated demo database.
+| Variable | Purpose and default |
+| --- | --- |
+| `DATABASE_URL` | PostgreSQL connection string for the target database. Create a dedicated database for the demo. |
+| `JWT_SECRET` | JWT signing secret. Replace the template value with a strong random secret of at least 32 characters. |
+| `JWT_EXPIRES_IN` | JWT lifetime. Defaults to `24h`. |
+| `OPENAI_API_KEY` | Server-side credential for OpenAI or an OpenAI-compatible provider. Cloud routes return HTTP 503 if the key is unset. |
+| `OPENAI_BASE_URL` | Optional provider API base URL, including its API version path when required. The SDK uses the standard OpenAI endpoint when this is unset. A custom provider must support Chat Completions JSON mode and image inputs for vision routes. |
+| `OPENAI_MODEL` | Model identifier recognized by the provider. Defaults to `gpt-4o-mini`. |
+| `AI_REQUIRE_AUTH` | JWT requirement for cloud routes. Defaults to `true` in production and `false` in development. The calorie API always requires authentication. |
+| `PORT`, `NODE_ENV` | Server port and environment. Default to `5000` and `development`. |
+| `FRONTEND_URL` | Comma-separated CORS origins. Defaults to `http://localhost:3000`. Set this to the application origin for a deployed build. |
+| `MAX_FILE_SIZE`, `UPLOAD_DIR` | Image upload limit and storage directory. Default to 10 MiB and `server/uploads/`. |
 
-The upstream migration files targeted SQLite. This integration uses a PostgreSQL baseline for new installations and keeps the original SQL in `server/prisma/legacy-sqlite-migrations/`. For an existing PostgreSQL database that already matches the baseline, verify the schema and record the baseline with `npx prisma migrate resolve --applied 20261218000000_postgresql_baseline`. Existing SQLite data requires an explicit export and import.
+### 3. Prepare inference and nutrition assets
 
-## Production build
+From the repository root, run:
 
 ```bash
 npm run fetch:edge
-npm run build
-NODE_ENV=production npm start --prefix server
 ```
 
-Express serves the build and `/api/v1` from the same origin when `build/` exists. Use HTTPS for service workers outside localhost. Set `FRONTEND_URL` to the deployed app origin. For a separately hosted frontend, set `REACT_APP_API_URL` to the full API base ending in `/api/v1` at build time and configure the matching backend CORS origin. Serve the build assets directly and use an SPA fallback for page routes. Keep uploaded images on persistent storage if their returned URLs need to survive deployment.
+The downloader installs four ONNX weights and the Swin label configuration under `public/models/` and checks their SHA-256 hashes against [the asset manifest](scripts/edge-models.sha256). The weights total about 171 MiB. `npm start` and `npm run build` copy the version-matched JavaScript and WASM runtime files into `public/wasm/` automatically. The [USDA nutrition database](public/data/nutrition-db.json), vocabulary, embeddings, and classifier probe are included in `public/data/`.
 
-`AI_REQUIRE_AUTH` defaults to `true` in production and `false` in development. An explicit `true` or `false` overrides the default. The calorie API always requires JWT authentication. Development pantry, planner and dashboard APIs can resolve the seeded user when a token is absent. Use the seeded credentials only for a demo.
+To test a fully offline reload, use a production build on localhost or HTTPS. Allow the service worker to install and complete a first scan while connected so the browser can cache the runtime and model files.
 
-## Inference and nutrition assets
+### 4. Migrate and seed PostgreSQL
 
-| Upstream NutriLens source | ChefOne location | Purpose |
-| --- | --- | --- |
-| `packages/{food-recognition,food-segmentation,image-preprocess,plate-analyzer,portion-estimator,nutrition-engine}/src/` | `src/services/nutrilens/<package>/` | SWIN and MobileCLIP classification, SlimSAM segmentation, region fusion, portions and USDA scaling |
-| `app/src/workers/inference-worker.js`, `app/src/model-cache.js` | `src/services/nutrilens/` | Adapted browser worker and Cache Storage model loader |
-| `app/public/data/{nutrition-db,vocabulary,label-embeddings,probe}.json` and the two binary companions | `public/data/` | USDA FNDDS 2021–2023 nutrient table and classifier data |
-| `swin-food101/onnx/model_int8.onnx`, `mobileclip-s2/onnx/vision_model_fp16.onnx`, `slimsam/onnx/{vision_encoder_quantized,prompt_encoder_mask_decoder_quantized}.onnx` | `public/models/` | Four inference weights and Swin label config, fetched and verified by `npm run fetch:edge` |
-| ONNX Runtime Web 1.27.0 CPU runtime pair | `public/wasm/` | Version-matched JavaScript and WASM, copied during prestart and prebuild |
+Set `DATABASE_URL` first, then run these commands against a **dedicated demo database**:
 
-The models total approximately 171 MiB. Serve them as static binary assets and allow the initial scan to complete online. After that scan and service worker installation, the production app can reload and scan without connectivity while the browser retains the cached files. The worker runs WASM with one thread and does not require cross-origin isolation. Browser memory, download speed and processor speed affect first-use latency. The nutrition table, embeddings, probe and ported code come from NutriLens commit `117302d`. [NutriLens upstream](https://github.com/thejusdutt/nutrilens/tree/117302d)
-
-## Hybrid pipeline
-
-```mermaid
-flowchart TD
-    A[Photo or camera] --> B[Browser worker]
-    B --> C[Swin and MobileCLIP classify, SlimSAM segments]
-    C --> D[USDA local portion and macro estimates]
-    D --> E[Review edge result]
-    E -->|Confidence below threshold or manual mâm cơm request| F[Express Cloud AI]
-    F --> G[Joi validation and PostgreSQL user profile]
-    G --> H[OpenAI JSON mode with WHO and Vietnamese meal guidance]
-    H --> I[Check allergens and reconcile macro energy]
-    I --> J[Review cloud result and warnings]
-    E --> K[Local diary]
-    J --> K
-    K -->|Online with valid JWT| L[Retry-safe calorie API and PostgreSQL]
-    K --> M[Zustand and ApexCharts]
+```bash
+cd server
+npx prisma migrate dev
+npm run db:seed
+cd ..
 ```
 
-Set `REACT_APP_CONFIDENCE_THRESHOLD` before starting or building the frontend to override the default of `0.65`. Online low-confidence scans can upload the image automatically. **Analyze Vietnamese Meal (Cloud AI)** explicitly requests a multi-dish analysis. The cloud response includes potential allergen warnings and labels nutrition as a reference estimate. Ingredient matching checks named ingredients and cannot infer hidden ingredients or cross-contact. [WHO healthy diet guidance](https://www.who.int/news-room/fact-sheets/detail/healthy-diet)
+The seed command replaces existing data in the configured database. It creates the demo account **`demo@chefone.app` / `demo1234`**, pantry items, recipes, planned meals, and diary entries.
 
-Anonymous entries are stored locally and queued for the first account verified after sign-in. Authenticated entries remain scoped to that account on the device. The calorie API uses the client entry UUID to make retries idempotent. Saving a photo entry and adding its planner dish occur in one PostgreSQL transaction.
+The active migration history starts with a PostgreSQL baseline. The original SQLite migrations are kept under `server/prisma/legacy-sqlite-migrations/`. Use `npx prisma migrate deploy` for deployment. If an existing PostgreSQL database already matches the baseline, record it with `npx prisma migrate resolve --applied 20261218000000_postgresql_baseline` after verifying its schema. Move legacy SQLite data through an explicit export and import.
 
-## API and verification
+### 5. Run the application
 
-All paths below are relative to `/api/v1`. Authenticated calls accept `Authorization: Bearer <token>`. The OpenAI API key stays on the backend.
-
-| Method and path | Behavior |
+| Command from the repository root | What it starts or builds |
 | --- | --- |
-| `POST /auth/login`, `GET /auth/me` | Obtain a JWT and retrieve the current profile |
-| `POST /ai/analyze-food` | Multipart `image`, with optional `mode=vietnamese-meal` |
-| `POST /ai/scan-receipt` | Multipart `image`, returns pantry items |
-| `POST /ai/generate-vietnamese-meal` | Generates rice, soup, savory protein and vegetable dishes |
-| `POST /recipes/generate` | Single recipe or Vietnamese meal via the existing wizard contract |
-| `GET /recipes`, `POST /recipes`, `GET/PATCH/DELETE /recipes/:id` | Account-scoped recipe storage |
-| `POST /ai/suggest-meal-plan` | Generates a weekly meal plan |
-| `GET /calories`, `GET /calories/summary` | Diary entries and totals, with `date` or `from` and `to` |
-| `POST /calories`, `DELETE /calories/:id` | Create and delete diary entries. Supply `clientId` for retry-safe creation |
-| `/pantry/*`, `/meal-plan/*`, `GET /dashboard/stats` | Existing pantry, meal planner and dashboard routes |
+| `npm run dev` | React at `http://localhost:3000` and Express at `http://localhost:5000` by default |
+| `npm run server` | Express with Nodemon for backend development |
+| `npm start` | React development server with API requests proxied to Express on port 5000 |
+| `npm run build` | Production frontend and offline service worker in `build/` |
+| `npm start --prefix server` | Express without Nodemon. Serves the production frontend from the same origin when `build/` exists. |
 
-Run `npm --prefix server test` for deterministic output checks and `npm run build` for the production bundle. To verify the complete integration, sign in, scan a food photo, reload the app offline, scan and save again, then reconnect. Confirm the pending entry syncs once and the calorie chart reflects the entry. With a working OpenAI key, repeat using the manual Mâm cơm action and try the receipt scanner, both recipe modes, and the weekly suggestion button.
+For a separate frontend deployment, set `REACT_APP_API_URL` to the API URL ending in `/api/v1` at build time and set the backend CORS origin in `FRONTEND_URL`. Set `REACT_APP_CONFIDENCE_THRESHOLD` before starting or building the frontend to override the default scan threshold.
+
+## API overview and verification
+
+Routes are relative to `/api/v1`. Protected requests use `Authorization: Bearer <token>`. The standalone server health endpoint is `GET /health`.
+
+| Area | Endpoints |
+| --- | --- |
+| Authentication | `POST /auth/login`, `GET /auth/me` |
+| Food and receipt analysis | `POST /ai/analyze-food` and `POST /ai/scan-receipt` accept multipart `image`. Food analysis also accepts `mode=vietnamese-meal`. |
+| AI generation | `POST /ai/generate-vietnamese-meal`, `POST /recipes/generate`, `POST /ai/suggest-meal-plan` |
+| Recipes | `GET /recipes`, `POST /recipes`, `GET`, `PATCH`, and `DELETE /recipes/:id` |
+| Pantry | `GET /pantry`, `GET /pantry/stats`, `POST /pantry`, `POST /pantry/bulk`, `PATCH` and `DELETE /pantry/:id` |
+| Meal plan | `GET /meal-plan/week`, `PUT /meal-plan/slot`, `DELETE /meal-plan/slot/:id`, `POST /meal-plan/slot/:slotId/dish`, `DELETE /meal-plan/dish/:id` |
+| Calories | `GET` and `POST /calories`, `GET /calories/summary`, `DELETE /calories/:id` |
+| Dashboard | `GET /dashboard/stats` |
+
+The production build and four automated guardrail tests passed. In a live verification run, all five AI operations returned HTTP 200 with valid response shapes. The allergy test flagged a receipt item containing peanuts and the recipe test omitted peanuts for a profile that declared the allergy. The largest difference from calculated macro energy was 9 kcal across 44 returned nutrition records.
+
+In Chromium, a food photo was analyzed offline after a reload. Three diary entries survived another reload, synced after sign-in, and were reflected in the analytics view. Manual cloud analysis also displayed and saved three dishes. The verified browser flow recorded zero asset failures and zero error-level console messages. Pantry add and bulk writes, planner slot updates, and shopping-list generation passed. A pre-push scan of the staged files and reachable Git history found zero real credentials or private environment files.
+
+Re-run the deterministic checks with `npm --prefix server test`. For an end-to-end check, complete an initial online scan, take Chromium offline, reload, scan and save a photo, then reconnect and sign in. Confirm the pending entries sync once and appear in the seven-day analytics view.
+
+## Limitations and future work
+
+- **Cloud latency.** In the live verification run, receipt extraction took about 8 seconds and the weekly-plan request took about 62 seconds. Time varies with provider, model, and request size.
+- **Full-day nutrition checks.** Add daily sodium and free-sugar fields and aggregate nutrients across meals so the application can evaluate numeric WHO targets.
+- **Vietnamese dish coverage.** Extend the edge vocabulary and validate it against more Vietnamese dishes and shared plates. The cloud can supplement recognition when the edge estimate is uncertain.
+
+## Acknowledgements and license
+
+- The application builds on the ChefOne AI web project and the Horizon UI React dashboard template. [ChefOne upstream](https://github.com/Tienphucpk/chefone-ai-web) · [Horizon UI](https://github.com/horizon-ui/horizon-tailwind-react)
+- The browser inference and nutrition integration adapts NutriLens by Thejus Dutt at revision `117302d`. The bundled nutrition table is derived from USDA Survey Foods data. [NutriLens upstream](https://github.com/thejusdutt/nutrilens)
+- MIT license notices are included in [LICENSE.md](LICENSE.md) and the [vendored NutriLens license](src/services/nutrilens/LICENSE). Downloaded model weights retain their upstream licenses.
