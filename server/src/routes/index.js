@@ -29,5 +29,6 @@ router.use('/pantry', resolveAccount, require('./pantry.routes'));
 router.use('/meal-plan', resolveAccount, require('./mealPlan.routes'));
 router.use('/calories', authenticate, require('./calories.routes'));
 router.use('/dashboard', resolveAccount, require('./dashboard.routes'));
+router.use('/export', authenticate, require('./export.routes'));
 
 module.exports = router;

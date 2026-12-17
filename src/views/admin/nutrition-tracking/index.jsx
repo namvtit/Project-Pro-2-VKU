@@ -34,6 +34,7 @@ import {
   translateDay,
 } from "i18n/translations";
 import { analyzeHybridFood, analyzeCloudFood, dishEntry } from "services/hybridFood.service";
+import api from "services/api";
 import { Link } from "react-router-dom";
 import {
   MdOutlineLocalFireDepartment,
@@ -42,6 +43,7 @@ import {
   MdOutlineAdd,
   MdClose,
   MdOutlineDelete,
+  MdOutlineFileDownload,
   MdOutlineCalendarMonth,
   MdOutlineBarChart,
   MdOutlineFitnessCenter,
@@ -94,10 +96,35 @@ const NutritionTracking = () => {
   const [scan, setScan] = useState(null);
   const [scanError, setScanError] = useState("");
   const [diaryError, setDiaryError] = useState("");
+  const [exportStatus, setExportStatus] = useState("idle");
   const diarySyncError = useAppStore((state) => state.diarySyncError);
   useEffect(() => () => {
     if (photoPreview) URL.revokeObjectURL(photoPreview);
   }, [photoPreview]);
+
+  useEffect(() => {
+    if (exportStatus !== "success") return;
+    const timer = window.setTimeout(() => setExportStatus("idle"), 5000);
+    return () => window.clearTimeout(timer);
+  }, [exportStatus]);
+
+  const exportFhir = async () => {
+    setExportStatus("loading");
+    try {
+      const file = await api.get("/export/fhir", { responseType: "blob" });
+      const url = URL.createObjectURL(file);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "nutrition-fhir-bundle.json";
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setExportStatus("success");
+    } catch {
+      setExportStatus("error");
+    }
+  };
 
   // ─── Read from global Zustand store ──────────────────────────────────────
   // BUG FIX: Only subscribe to RAW state (primitives/collections), NOT
@@ -516,18 +543,40 @@ const NutritionTracking = () => {
             {t.pages.nutrition.subtitle}
           </p>
         </div>
-        <div className="flex items-center gap-2">
-          <label className="text-sm font-medium text-gray-600 dark:text-gray-400">
-            {language === "vi" ? "Ngày:" : "Date:"}
-          </label>
-          <input
-            type="date"
-            value={selectedDate}
-            onChange={(e) => setSelectedDate(e.target.value)}
-            className="rounded-xl border border-gray-200 px-3 py-2 text-sm outline-none transition focus:border-brand-500 dark:border-white/10 dark:bg-navy-700 dark:text-white"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex items-center gap-2">
+            <label htmlFor="nutrition-date" className="text-sm font-medium text-gray-600 dark:text-gray-400">
+              {language === "vi" ? "Ngày:" : "Date:"}
+            </label>
+            <input
+              id="nutrition-date"
+              type="date"
+              value={selectedDate}
+              onChange={(e) => setSelectedDate(e.target.value)}
+              className="rounded-xl border border-gray-200 px-3 py-2 text-sm outline-none transition focus:border-brand-500 dark:border-white/10 dark:bg-navy-700 dark:text-white"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={exportFhir}
+            disabled={exportStatus === "loading"}
+            className="inline-flex items-center gap-2 rounded-xl border border-brand-500 px-3 py-2 text-sm font-semibold text-brand-700 transition hover:bg-brand-50 disabled:opacity-60 dark:border-brand-300 dark:text-white dark:hover:bg-white/10"
+          >
+            <MdOutlineFileDownload aria-hidden="true" className="h-5 w-5" />
+            Export HL7 FHIR (.json)
+          </button>
         </div>
       </div>
+
+      <div role="status" className="mb-3 text-sm text-brand-700 empty:hidden dark:text-brand-300">
+        {exportStatus === "loading" && (language === "vi" ? "Đang chuẩn bị tệp FHIR…" : "Preparing FHIR download…")}
+        {exportStatus === "success" && (language === "vi" ? "Đã bắt đầu tải tệp FHIR." : "FHIR download started.")}
+      </div>
+      {exportStatus === "error" && (
+        <p role="alert" className="mb-3 text-sm text-red-600">
+          {language === "vi" ? "Không thể tải tệp FHIR. Vui lòng thử lại." : "Could not download the FHIR file. Please try again."}
+        </p>
+      )}
 
       {/* ─── Tab Navigation ──────────────────────────────────────────────── */}
       <div className="mb-5 flex gap-2">

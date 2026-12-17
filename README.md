@@ -131,6 +131,26 @@ flowchart LR
 6. **Dashboard and seven-day analytics.** Review daily calorie and macro totals, recent trends in ApexCharts, and kitchen status from the dashboard.
 7. **JWT sign-in and profile setup.** Sign in with the seeded demo account. The application loads account goals from `GET /api/v1/auth/me`, and cloud requests use the dietary preferences and allergies stored on the account. The seed defines the demo profile.
 
+### HL7 FHIR R5 Interoperability Export
+
+Sign in and select **Export HL7 FHIR (.json)** in **Nutrition & Tracking**. The browser downloads `nutrition-fhir-bundle.json` after a successful response. The authenticated `GET /api/v1/export/fhir?days=30` endpoint returns an attachment with `Content-Type: application/fhir+json; charset=utf-8`. It accepts `7`, `30` (default), or `90` UTC calendar days, including today. The export reflects the signed-in account and its synced PostgreSQL diary entries.
+
+| PostgreSQL source | FHIR R5 resource | FHIRPath or JSON field | Terminology and meaning |
+| --- | --- | --- | --- |
+| `users.id`, `name`, `email` | `Patient` | `id`, `name.text`, `telecom.value` | HL7 ContactPoint system `email` |
+| `users.allergies` | `AllergyIntolerance` | `code.text`, `patient.reference`, `category`, `verificationStatus` | Active food allergy declared by the user and shared with the allergy guardrail. HL7 verification status `unconfirmed` |
+| `users.calorieGoal` | `Goal` | `target.measure`, `target.detailQuantity` | Daily energy intake target, LOINC `9057-1` and UCUM `kcal/d` |
+| `calorie_entries.foodName`, `mealType`, `date`, `quantity`, `unit` | `NutritionIntake` | `consumedItem`, `code.text`, `occurrenceDateTime` | Completed diary event, including the food and logged portion |
+| `calorie_entries.calories` | `NutritionIntake` + `Observation` | `ingredientLabel.amount`, `valueQuantity` | ChefOne `meal-energy`, UCUM `kcal` per meal |
+| `calorie_entries.protein` | `NutritionIntake` + `Observation` | `ingredientLabel.amount`, `valueQuantity` | LOINC `9079-5`, UCUM `g` of estimated protein |
+| `calorie_entries.carbs` | `NutritionIntake` + `Observation` | `ingredientLabel.amount`, `valueQuantity` | LOINC `9059-7`, UCUM `g` of estimated carbohydrate |
+| `calorie_entries.fat` | `NutritionIntake` + `Observation` | `ingredientLabel.amount`, `valueQuantity` | LOINC `9066-2`, UCUM `g` of estimated fat |
+| Export response | `Bundle` | `type`, `meta.profile`, `entry.fullUrl`, `entry.resource` | R5 `collection` with internal references. Four final nutrition observations link to each diary event through `Observation.focus` |
+
+LOINC `9052-2` describes an energy rate, `9057-1` describes 24-hour calorie intake, `9059-7` describes estimated carbohydrate, and `9061-3` describes one-hour carbohydrate intake. The per-meal energy amount uses the `meal-energy` code from `https://chefone.app/fhir/CodeSystem/nutrition`. The same system defines the `nutrition` observation category. [9052-2](https://loinc.org/9052-2), [9057-1](https://loinc.org/9057-1), [9059-7](https://loinc.org/9059-7), [9061-3](https://loinc.org/9061-3).
+
+Standards references. [HL7 FHIR R5](https://hl7.org/fhir/R5/), [LOINC](https://loinc.org/), [UCUM](https://ucum.org/).
+
 ## 🚀 Quick start
 
 ### 1. Install dependencies
